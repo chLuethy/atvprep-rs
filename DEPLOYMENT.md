@@ -22,13 +22,25 @@ Der Pfad wird in `/etc/atvprep/hooks` eingetragen; jeder weitere Lauf aktualisie
 
 Umgebungsvariablen: `ATVPREP_VERSION` (feste Version), `ATVPREP_DEST`, `ATVPREP_TRUSTED_KEY`, `ATVPREP_KEY_FINGERPRINT`, `ATVPREP_HOOKS`, `ATVPREP_HOST` und `ATVPREP_REPO`.
 
-Releases kommen standardmäßig von GitHub. Ist GitHub nicht erreichbar, lädt dasselbe Skript die identischen, signierten Bytes vom Spiegel auf Gitea (ADR 0009):
+### Installation und Update vom Gitea-Spiegel
+
+Der Spiegel liefert einen eigenen Download `install.sh` (ADR 0009). Wähle auf der [Gitea-Release-Seite](https://git.ch-luethy.ch/chl/atvprep-rs/releases) ein Release mit diesem Download und ersetze `vX.Y.Z` durch dessen Tag:
 
 ```bash
-curl -fsSL https://git.ch-luethy.ch/chl/atvprep-rs/raw/branch/main/scripts/install.sh | sudo ATVPREP_HOST=https://git.ch-luethy.ch sh
+tag='vX.Y.Z'
+installer="https://git.ch-luethy.ch/chl/atvprep-rs/releases/download/$tag/install.sh"
+curl -fsSL "$installer" | sudo sh
 ```
 
-Der Spiegel enthält nur veröffentlichte Releases; ältere Versionen bis 0.5.8 gibt es nur dort. Auf `mm` läuft ein Update der Binary produktiv nur im Releasefenster (unten); der Befehl ändert weder Gate noch Datenbank.
+Das Skript ermittelt standardmäßig über die Gitea-API das neueste Release und prüft dieselben signierten Release-Dateien wie der GitHub-Installer. Der Tag im Download-Pfad wählt nur das Installerskript; die Version der Binary lässt sich mit `ATVPREP_VERSION` festlegen. Ein ausdrücklich gesetztes `ATVPREP_HOST` überschreibt den Spiegel als Download-Quelle.
+
+Neue Hooks richtet diese Variante nur für Sonarr und Radarr ein. Bereits eingetragene Hooks werden weiterhin aktualisiert.
+
+```bash
+curl -fsSL "$installer" | sudo sh -s -- servarr sonarr /pfad/zu/sonarr-config/atvprep-hook
+```
+
+Frühere Releases erhalten den Installer-Download nicht nachträglich. Releases bis 0.5.8 gibt es nur auf Gitea. Auf `mm` läuft ein Update der Binary produktiv nur im Releasefenster (unten); der Befehl ändert weder Gate noch Datenbank.
 
 ## Manuell und offline installieren
 
