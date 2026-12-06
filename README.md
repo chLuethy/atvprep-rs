@@ -6,13 +6,12 @@ Der Manager verwendet eine eigene SQLite-Datenbank. Eine Datenbank der früheren
 
 ## Installieren und aktualisieren
 
-Auf einem Linux-Host (x86_64 oder aarch64) installiert oder aktualisiert dieser Befehl die neueste signierte Version nach `/usr/local/bin`:
+Der Installer installiert oder aktualisiert die neueste signierte Version auf Linux (x86_64 oder aarch64) nach `/usr/local/bin`. Wähle den Installationsweg für die gewünschte Download-Quelle:
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/chLuethy/atvprep-rs/main/scripts/install.sh | sudo sh
-```
+- **Gitea-Spiegel:** `install.sh` aus dem [neuesten Gitea-Release](https://git.ch-luethy.ch/chl/atvprep-rs/releases/latest) verwenden. Der Aufruf steht unter [Installation und Update vom Gitea-Spiegel](DEPLOYMENT.md#installation-und-update-vom-gitea-spiegel).
+- **GitHub:** Den Einzeiler unter [Installation und Update von GitHub](DEPLOYMENT.md#installation-und-update-von-github) verwenden.
 
-Beim ersten Lauf zeigt er den Fingerabdruck des Vertrauensschlüssels an und legt diesen unter `/etc/atvprep/release.pub` ab; den Fingerabdruck mit dem ausserhalb von GitHub und Gitea notierten vergleichen oder vorab mit `ATVPREP_KEY_FINGERPRINT=SHA256:…` festlegen. Das Skript prüft Signatur und SHA-256, bevor es etwas ausführt. Auf `mm` produktiv nur im Releasefenster, siehe [DEPLOYMENT.md](DEPLOYMENT.md), dort auch Servarr-Hook, Optionen und manuelle Installation.
+Beim ersten Lauf zeigt der Installer den Fingerabdruck des Vertrauensschlüssels an und legt diesen unter `/etc/atvprep/release.pub` ab; den Fingerabdruck mit dem ausserhalb von GitHub und Gitea notierten vergleichen oder vorab mit `ATVPREP_KEY_FINGERPRINT=SHA256:…` festlegen. Das Skript prüft Signatur und SHA-256, bevor es etwas ausführt. Auf `mm` produktiv nur im Releasefenster, siehe [DEPLOYMENT.md](DEPLOYMENT.md), dort auch Servarr-Hook, Optionen und manuelle Installation.
 
 ## Voraussetzungen für den Eigenbau
 
