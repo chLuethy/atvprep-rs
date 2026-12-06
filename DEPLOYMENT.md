@@ -2,7 +2,9 @@
 
 Der Manager ist noch nicht produktiv freigegeben. Er verwendet eine neue, separate Datenbank; eine Datenbank der früheren Implementierung wird beim Start zurückgewiesen.
 
-## Installation und Update (ein Befehl)
+## Installation und Update
+
+### Installation und Update von GitHub
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chLuethy/atvprep-rs/main/scripts/install.sh | sudo sh
