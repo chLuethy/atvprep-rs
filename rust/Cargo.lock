@@ -71,7 +71,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "atvprep"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "atvprep-api",
  "atvprep-core",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "atvprep-api"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "atvprep-core",
  "atvprep-fixtures",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "atvprep-core"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "atvprep-testkit",
  "regex",
@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "atvprep-deploy"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "atvprep-core",
  "atvprep-manager",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "atvprep-fixtures"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "atvprep-manager",
  "chrono",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "atvprep-manager"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "atvprep-core",
  "atvprep-fixtures",
@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "atvprep-testkit"
-version = "0.10.1"
+version = "0.10.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -301,9 +301,9 @@ dependencies = [
 
 [[package]]
 name = "block-buffer"
-version = "0.12.2"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
+checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
 dependencies = [
  "hybrid-array",
  "zeroize",
@@ -394,7 +394,7 @@ version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
 dependencies = [
- "block-buffer 0.12.2",
+ "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout",
  "zeroize",
@@ -509,9 +509,9 @@ dependencies = [
 
 [[package]]
 name = "ctutils"
-version = "0.4.9"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
+checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
 dependencies = [
  "cmov",
 ]
@@ -584,7 +584,7 @@ version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer 0.12.2",
+ "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "zeroize",
 ]
@@ -1226,9 +1226,9 @@ dependencies = [
 
 [[package]]
 name = "module-lattice"
-version = "0.2.6"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd2d44726fa99101900dbaee1ee3821fecffe3eac435ac75ffa18be3a538e8aa"
+checksum = "c4a1e412c8ee83a1c678f427806219c49c96b2511b9f07497514f0e43fb26155"
 dependencies = [
  "ctutils",
  "hybrid-array",

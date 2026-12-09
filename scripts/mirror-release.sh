@@ -3,8 +3,9 @@
 # Usage: scripts/mirror-release.sh ASSET_DIR   (ASSET_DIR holds the five files downloaded from GitHub)
 #
 # Checks the downloaded files against the signed manifest at the tag before anything goes to Gitea,
-# pushes the tag and its commit as Gitea `main` without force, uploads the assets as a draft,
-# publishes it and compares the public download bytes. Re-running after success is a no-op.
+# pushes the tag and its commit as Gitea `main` without force, uploads the signed files and the
+# tagged installer as a draft, publishes it and compares the public download bytes.
+# Re-running after success only verifies the release.
 set -euo pipefail
 : "${GITEA_TOKEN:?}"
 : "${GITEA_URL:?}"
@@ -39,26 +40,41 @@ for platform in linux-x86_64 linux-aarch64; do
 done
 echo "Assets match the signed manifest of $tag"
 
-# 2. Code: the tagged commit becomes Gitea main. No force: a diverged mirror stops the run.
-remote="https://oauth2:$GITEA_TOKEN@${GITEA_URL#https://}/$GITEA_REPO.git"
-git -C "$root" push "$remote" "$(git -C "$root" rev-parse "$tag^{commit}"):refs/heads/main" "refs/tags/$tag"
-
-# 3. Release.
+# 2. Only tags with a renderer supply the additional, unsigned installer download.
+renderer="scripts/render-gitea-installer.sh"
+if git -C "$root" cat-file -e "$tag:$renderer"; then
+  git -C "$root" show "$tag:$renderer" > "$work/render.sh"
+  git -C "$root" show "$tag:scripts/install.sh" | sh "$work/render.sh" "$tag" > "$work/install.sh"
+  names+=(install.sh)
+fi
+release_file_path() {
+  case "$1" in
+    install.sh) printf '%s\n' "$work/install.sh" ;;
+    *) printf '%s\n' "$assets/$1" ;;
+  esac
+}
 verify_public() {
   for name in "${names[@]}"; do
-    curl -fsSL --proto '=https' -o "$work/$name" "$GITEA_URL/$GITEA_REPO/releases/download/$tag/$name"
-    cmp "$assets/$name" "$work/$name"
+    curl -fsSL --proto '=https' -o "$work/public-$name" "$GITEA_URL/$GITEA_REPO/releases/download/$tag/$name"
+    cmp "$(release_file_path "$name")" "$work/public-$name"
   done
 }
-curl -fsS -H "$auth" "$api/releases?limit=50" > "$work/releases.json"
-existing=$(jq -r --arg tag "$tag" \
-  '[.[] | select(.tag_name == $tag)] | if length == 0 then "none" elif length == 1 and .[0].draft then "draft \(.[0].id)" elif length == 1 then "published" else "several" end' \
-  "$work/releases.json")
+
+# 3. Check existing releases before pushing: main may be newer than a historical tag.
+page=1
+while :; do
+  curl -fsS -H "$auth" "$api/releases?limit=50&page=$page" > "$work/releases.json"
+  existing=$(jq -er --arg tag "$tag" '
+    if length == 0 then "none" else
+      [.[] | select(.tag_name == $tag)] |
+      if length == 0 then "next" elif length != 1 then "several"
+      elif .[0].draft then "draft \(.[0].id)" else "published" end
+    end' "$work/releases.json")
+  [ "$existing" = next ] || break
+  page=$((page + 1))
+done
 case "$existing" in
-  none) ;;
-  draft\ *)
-    echo "Deleting leftover unpublished Gitea draft ${existing#draft }."
-    curl -fsS -X DELETE -H "$auth" "$api/releases/${existing#draft }" ;;
+  none | draft\ *) ;;
   published)
     verify_public
     echo "Gitea already has $tag with identical bytes; nothing to do."
@@ -66,16 +82,25 @@ case "$existing" in
   *) echo "Unexpected Gitea releases for $tag" >&2; exit 1 ;;
 esac
 
+# The tagged commit becomes Gitea main. No force: a diverged mirror stops the run.
+remote="https://oauth2:$GITEA_TOKEN@${GITEA_URL#https://}/$GITEA_REPO.git"
+git -C "$root" push "$remote" "$(git -C "$root" rev-parse "$tag^{commit}"):refs/heads/main" "refs/tags/$tag"
+
+if [[ "$existing" == draft\ * ]]; then
+  echo "Deleting leftover unpublished Gitea draft ${existing#draft }."
+  curl -fsS -X DELETE -H "$auth" "$api/releases/${existing#draft }"
+fi
+
 body=$(jq -n --arg tag "$tag" '{tag_name:$tag,name:$tag,draft:true,prerelease:($tag | contains("-"))}')
 id=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$body" "$api/releases" | jq -er '.id')
 echo "Created Gitea draft $id"
 for name in "${names[@]}"; do
-  curl -fsS -H "$auth" -F "attachment=@$assets/$name" "$api/releases/$id/assets?name=$name" > /dev/null
+  curl -fsS -H "$auth" -F "attachment=@$(release_file_path "$name")" "$api/releases/$id/assets?name=$name" > /dev/null
 done
 curl -fsS -H "$auth" "$api/releases/$id" > "$work/release.json"
 jq -e --argjson count "${#names[@]}" '(.assets | length) == $count' "$work/release.json" > /dev/null
 for name in "${names[@]}"; do
-  jq -e --arg name "$name" --argjson size "$(wc -c < "$assets/$name")" \
+  jq -e --arg name "$name" --argjson size "$(wc -c < "$(release_file_path "$name")")" \
     '[.assets[] | select(.name == $name and .size == $size)] | length == 1' "$work/release.json" > /dev/null
 done
 curl -fsS -X PATCH -H "$auth" -H 'Content-Type: application/json' -d '{"draft":false}' "$api/releases/$id" > /dev/null
