@@ -124,7 +124,6 @@ impl<'a> WorkerService<'a> {
                 })
         };
         let policy = RetentionPolicy {
-            event_days: days("event_retention_days", limits.event_retention_days)?,
             log_days: days("log_retention_days", 7)?,
             job_days: days("job_retention_days", 7)?,
             ..RetentionPolicy::default()
