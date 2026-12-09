@@ -36,6 +36,12 @@ pub(crate) struct EventRow {
     pub(crate) created: String,
 }
 
+impl EventRow {
+    pub(crate) fn set_payload(&mut self, payload: &Value) {
+        self.payload = payload.to_string();
+    }
+}
+
 pub(crate) fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<EventRow> {
     Ok(EventRow {
         id: row.get(0)?,

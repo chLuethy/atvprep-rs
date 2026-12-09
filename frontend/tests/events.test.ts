@@ -714,4 +714,18 @@ describe("durable event client", () => {
     client.close();
     vi.unstubAllGlobals();
   });
+
+  it("takes no log tail from a job.log hint without text on resync", () => {
+    const before = realtimeState.logTails().length;
+    realtimeState.applySnapshot({
+      data: [
+        { id: "e_9000001", sequence: 9000001, topic: "job.log", item_id: "i_1", payload: { item_id: 1 } },
+        { id: "e_9000002", sequence: 9000002, topic: "job.log", item_id: "i_1", payload: { text: "kept" } },
+      ],
+      meta: { current_cursor: null, next_cursor: null },
+    });
+    flush();
+    const added = realtimeState.logTails().slice(before);
+    expect(added.map((tail) => tail.text)).toEqual(["kept"]);
+  });
 });

@@ -209,17 +209,18 @@ async fn replay_coalesces_logs_across_database_pages() {
     let conn = fixture.state.db.conn().unwrap();
     conn.raw().execute_batch("INSERT INTO library_roots(id,name,canonical_path) VALUES(1,'Movies','/library');
         INSERT INTO media_files(id,root_id,relative_path,kind,suffix,size,mtime_ns,fingerprint,discovery_state,compliance_state,workflow_state,desired_action) VALUES(1,1,'film.mp4','video','.mp4',1,1,'fp','present','clean','idle','none');
-        INSERT INTO job_items(id,job_id,media_file_id,action,position,status) VALUES(1,1,1,'verify',0,'queued');").unwrap();
+        INSERT INTO job_items(id,job_id,media_file_id,action,position,status,log_tail) VALUES(1,1,1,'verify',0,'queued','processed');").unwrap();
     for id in 1..=301 {
-        conn.raw().execute("INSERT INTO events(id,job_id,item_id,topic,entity_type,entity_id,payload_json,created_at) VALUES(?1,1,1,'job.log','item',1,'{\"text\":\"processed\",\"offset\":5}','2026-01-01 00:00:00.000000')",[id]).unwrap();
+        conn.raw().execute("INSERT INTO events(id,job_id,item_id,topic,entity_type,entity_id,payload_json,created_at) VALUES(?1,1,1,'job.log','item',1,'{\"item_id\":1}','2026-01-01 00:00:00.000000')",[id]).unwrap();
     }
     let mut socket = fixture.connect("", Some("http://testserver"), true).await;
     assert_eq!(frame(&mut socket).await["type"], "hello");
     let log = frame(&mut socket).await;
     assert_eq!(log["type"], "log_tail");
     assert_eq!(log["sequence"], 301);
+    // The event is only a hint: the text is the current log tail of the item (ADR 0011).
     assert_eq!(log["text"], "processed");
-    assert_eq!(log["offset"], 5);
+    assert_eq!(log["offset"], 0);
     fixture.event(302);
     assert_eq!(frame(&mut socket).await["sequence"], 302);
     socket.close(None).await.unwrap();
