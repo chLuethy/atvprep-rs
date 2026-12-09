@@ -153,8 +153,31 @@ pub(crate) fn timestamp(value: &str) -> String {
     }
 }
 
+/// The activity page: newest events first, served by the index on `events(created_at, id)`.
+const ACTIVITY_SQL: &str = "SELECT id,topic,created_at FROM events WHERE (job_id IS NOT NULL OR topic='orphan.cleanup') AND (?1 IS NULL OR created_at<?1 OR (created_at=?1 AND id<?2)) ORDER BY created_at DESC,id DESC LIMIT ?3";
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_activity_query_needs_no_sort_and_no_full_scan_of_events() {
+        let db = atvprep_manager::db::Db::memory().unwrap();
+        let mut conn = db.conn().unwrap();
+        atvprep_manager::schema::migrate(&mut conn).unwrap();
+        let plan: Vec<String> = conn
+            .raw()
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", super::ACTIVITY_SQL))
+            .unwrap()
+            .query_map(rusqlite::params![None::<String>, 0_i64, 21_i64], |row| {
+                row.get(3)
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        assert!(plan.contains("USING INDEX"), "{plan}");
+    }
+
     #[test]
     fn malformed_timestamp_does_not_expose_private_data() {
         assert_eq!(super::timestamp("/private/path"), "[invalid timestamp]");
@@ -202,7 +225,7 @@ pub async fn activity(
     };
     let result=tokio::task::spawn_blocking(move ||{
         let conn=state.db.conn().map_err(|_|())?;
-        let mut stmt=conn.raw().prepare("SELECT id,topic,created_at FROM events WHERE (job_id IS NOT NULL OR topic='orphan.cleanup') AND (?1 IS NULL OR created_at<?1 OR (created_at=?1 AND id<?2)) ORDER BY created_at DESC,id DESC LIMIT ?3").map_err(|_|())?;
+        let mut stmt=conn.raw().prepare(ACTIVITY_SQL).map_err(|_|())?;
         let rows=stmt.query_map(params![cursor.as_ref().map(|c|&c.0),cursor.as_ref().map(|c|c.1),i64::try_from(limit+1).map_err(|_|())?],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).map_err(|_|())?;
         let mut data=Vec::new();let mut last=None;let mut used=0usize;let mut more=false;let mut truncated=false;
         for row in rows {

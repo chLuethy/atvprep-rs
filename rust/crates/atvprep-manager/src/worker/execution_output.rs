@@ -26,12 +26,13 @@ impl Drop for NonblockingWrite<'_> {
     }
 }
 
-/// How much of the log a `job.log` event carries. The event tells live readers that the log moved;
-/// the whole log is read from the item.
-const EVENT_TAIL_LIMIT: usize = 8192;
+/// The least time between two writes of the log tail, and so of two `job.log` hints (ADR 0011).
+/// A progress jump and the end of an item write at once.
+const LOG_WRITE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The fenced sink of one running item: progress, step lines and tool output, written to the item
-/// (`progress`, `log_tail`) and announced as `job.progress` and `job.log`.
+/// (`progress`, `log_tail`) and announced as `job.progress` and `job.log`. The `job.log` event is
+/// only a hint that the log tail moved; its text is read from the item (ADR 0011).
 ///
 /// - [`Self::feed`] takes tool output and parses progress from it.
 /// - [`Self::step`] adds a stamped step line of the manager (see [`ItemLog`]).
@@ -66,7 +67,7 @@ impl<'a> ClaimedOutput<'a> {
         }
     }
 
-    /// Take a chunk of tool output. Writes at most every 250 ms unless `force` or progress rose; a
+    /// Take a chunk of tool output. Writes at most once a second unless `force` or progress rose; a
     /// busy database skips the write instead of delaying the tool.
     pub fn feed(&mut self, chunk: &[u8], force: bool) -> Result<()> {
         self.log.tool(chunk);
@@ -78,7 +79,7 @@ impl<'a> ClaimedOutput<'a> {
             && increased.is_none()
             && self
                 .flushed
-                .is_some_and(|when| when.elapsed() < Duration::from_millis(250))
+                .is_some_and(|when| when.elapsed() < LOG_WRITE_INTERVAL)
         {
             return Ok(());
         }
@@ -163,16 +164,12 @@ impl<'a> ClaimedOutput<'a> {
         if !self.log.is_empty() {
             let text = self.log.text();
             if Jobs(ctx).set_item_log_tail(self.item, self.fence, &text)? {
-                let mut start = text.len().saturating_sub(EVENT_TAIL_LIMIT);
-                while !text.is_char_boundary(start) {
-                    start += 1;
-                }
                 Events(ctx).append(
                     self.job,
                     "job.log",
                     "job_item",
                     self.item,
-                    &serde_json::json!({"tail":&text[start..]}),
+                    &serde_json::json!({"item_id":self.item}),
                     Some(self.item),
                 )?;
             }
@@ -239,6 +236,48 @@ mod tests {
     }
 
     #[test]
+    fn the_log_tail_and_its_hint_are_written_at_most_once_a_second() {
+        let db = Db::memory().unwrap();
+        let conn = seed(&db);
+        let clock = FixedClock(1_700_000_000_000_000);
+        let ctx = Ctx {
+            conn: conn.raw(),
+            clock: &clock,
+        };
+        let mut output = ClaimedOutput::new(ctx, "worker", 7, 1, 1);
+        let hints = || -> i64 {
+            conn.raw()
+                .query_row(
+                    "SELECT count(*) FROM events WHERE topic='job.log'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        output.feed(b"first\n", false).unwrap();
+        output.feed(b"second\n", false).unwrap();
+        output.feed(b"third\n", false).unwrap();
+        assert_eq!(hints(), 1);
+        let tail = |conn: &crate::db::Conn| -> String {
+            conn.raw()
+                .query_row("SELECT log_tail FROM job_items WHERE id=1", [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        assert!(!tail(&conn).contains("third"));
+        // A progress jump writes at once.
+        output.feed(b"ATVPREP-PROGRESS 50\n", false).unwrap();
+        assert_eq!(hints(), 2);
+        output.feed(b"fourth\n", false).unwrap();
+        assert_eq!(hints(), 2);
+        // The end of the item writes at once and loses nothing.
+        output.finish().unwrap();
+        assert_eq!(hints(), 3);
+        assert!(tail(&conn).contains("fourth"));
+    }
+
+    #[test]
     fn progress_is_monotone_logs_are_bounded_and_lost_authority_writes_nothing() {
         let db = Db::memory().unwrap();
         let conn = seed(&db);
@@ -269,8 +308,18 @@ mod tests {
         assert!(tail.contains("ATVPREP-PROGRESS 25\nATVPREP-PROGRESS 10\n"));
         assert!(tail.contains("bytes omitted"));
         assert!(tail.ends_with("\nEND\n"));
-        // The live event keeps its former size: it says the log moved, the log itself is read.
-        let event: String = conn
+        // The event is only a hint (ADR 0011): small, without the log text.
+        let sizes: Vec<i64> = conn
+            .raw()
+            .prepare("SELECT length(payload_json) FROM events WHERE topic='job.log'")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(!sizes.is_empty());
+        assert!(sizes.iter().all(|size| *size < 1024), "{sizes:?}");
+        let hint: String = conn
             .raw()
             .query_row(
                 "SELECT payload_json FROM events WHERE topic='job.log' ORDER BY id DESC LIMIT 1",
@@ -278,10 +327,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let event: serde_json::Value = serde_json::from_str(&event).unwrap();
-        let event = event["tail"].as_str().unwrap();
-        assert!(event.len() <= 8192);
-        assert!(event.ends_with("\nEND\n"));
+        assert!(!hint.contains("END"), "{hint}");
         let values: Vec<String> = conn
             .raw()
             .prepare("SELECT payload_json FROM events WHERE topic='job.progress' ORDER BY id")
