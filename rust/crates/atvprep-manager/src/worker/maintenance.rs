@@ -12,7 +12,6 @@ use crate::state_machine::JobStatus;
 pub struct RetentionPolicy {
     pub session_days: i64,
     pub idempotency_days: i64,
-    pub event_days: i64,
     pub inspection_days: i64,
     pub log_days: i64,
     pub job_days: i64,
@@ -22,7 +21,6 @@ impl Default for RetentionPolicy {
         Self {
             session_days: 7,
             idempotency_days: 7,
-            event_days: 7,
             inspection_days: 30,
             log_days: 30,
             job_days: 7,
@@ -38,7 +36,6 @@ impl RetentionPolicy {
             || [
                 self.session_days,
                 self.idempotency_days,
-                self.event_days,
                 self.inspection_days,
                 self.log_days,
                 self.job_days,
@@ -383,12 +380,8 @@ impl<'a> MaintenanceLease<'a> {
             &RetentionPolicy::cutoff(now, policy.session_days),
             batch,
         )?;
-        let events = self.prune_events_before(
-            owner_id,
-            conn,
-            batch,
-            &RetentionPolicy::cutoff(now, policy.event_days),
-        )?;
+        // `expires_at` alone decides: no second grace period on top of it.
+        let events = self.prune_events_before(owner_id, conn, batch, &format_micros(now))?;
         let inspections = self.prune_inspections(owner_id, batch, policy.inspection_days)?;
         let logs = if self.held(owner_id)? {
             self.ctx.conn.execute(&format!("UPDATE job_items SET log_tail=NULL WHERE id IN (SELECT i.id FROM job_items i JOIN jobs j ON j.id=i.job_id WHERE j.finished_at<?1 AND j.status IN {} AND i.log_tail IS NOT NULL ORDER BY i.id LIMIT ?2)",JobStatus::terminal_sql_list()),rusqlite::params![RetentionPolicy::cutoff(now,policy.log_days),batch])?

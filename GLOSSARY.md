@@ -104,6 +104,14 @@ _Avoid_: Action als String vergleichen, Job-Typ
 **Scan-Status**:
 Der Zustand eines Scan-Laufs (`ScanStatus`), getrennt vom Job-Lebenszyklus: `queued`, `claimed`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`. Terminal sind `succeeded`, `failed`, `cancelled` und `interrupted`.
 
+**Ereignis**:
+Ein dauerhaft gespeicherter, nur anhängbarer Eintrag über etwas, das im Manager geschah: Auftrag angelegt, Item-Übergang, Fortschritt, Scan beendet, Log aktualisiert. Die Oberfläche bekommt Ereignisse über die Verbindung in Echtzeit und beim Wiederverbinden nachgeliefert. Ein Ereignis läuft nach der Aufbewahrung ab, die beim Anlegen eingestellt ist (`event_retention_days`, Standard sieben Tage), und wird nur dann gelöscht. Eine spätere Änderung der Einstellung gilt nur für neue Ereignisse.
+_Avoid_: Event (nur im Code), Log-Eintrag
+
+**Log-Tail**:
+Das jüngste Stück des Protokolls eines Items (höchstens 64 KB), das am Item selbst gespeichert wird. Das Ereignis „Log aktualisiert“ ist nur ein Hinweis darauf; den Text liest man immer aus dem Log-Tail (siehe ADR 0011). Er ist höchstens etwa eine Sekunde alt.
+_Avoid_: Log, Protokollzeile (das ist eine einzelne Zeile darin)
+
 **Terminal**:
 Ein Status, aus dem kein weiterer Übergang mehr erwartet wird: die Arbeit ist auf die eine oder andere Weise beendet und ändert sich nicht mehr. Die Typen bieten dafür `is_terminal()` und, für SQL, `terminal_sql_list()`; Übergänge prüft `can_become()`.
 

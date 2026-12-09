@@ -4,7 +4,7 @@ use super::{
     logs::{ITEM_LOG_LIMIT, ItemLog},
 };
 use crate::{Error, Result, events::Events, jobs::Jobs, repo::Ctx};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 struct NonblockingWrite<'a> {
     conn: &'a rusqlite::Connection,
@@ -26,12 +26,13 @@ impl Drop for NonblockingWrite<'_> {
     }
 }
 
-/// How much of the log a `job.log` event carries. The event tells live readers that the log moved;
-/// the whole log is read from the item.
-const EVENT_TAIL_LIMIT: usize = 8192;
+/// The least time between two writes of the log tail, and so of two `job.log` hints (ADR 0011).
+/// A progress jump and the end of an item write at once.
+const LOG_WRITE_INTERVAL_MICROS: i64 = 1_000_000;
 
 /// The fenced sink of one running item: progress, step lines and tool output, written to the item
-/// (`progress`, `log_tail`) and announced as `job.progress` and `job.log`.
+/// (`progress`, `log_tail`) and announced as `job.progress` and `job.log`. The `job.log` event is
+/// only a hint that the log tail moved; its text is read from the item (ADR 0011).
 ///
 /// - [`Self::feed`] takes tool output and parses progress from it.
 /// - [`Self::step`] adds a stamped step line of the manager (see [`ItemLog`]).
@@ -49,7 +50,7 @@ pub(super) struct ClaimedOutput<'a> {
     parser: FfmpegProgress,
     log: ItemLog,
     progress: Option<u8>,
-    flushed: Option<Instant>,
+    flushed: Option<i64>,
 }
 impl<'a> ClaimedOutput<'a> {
     pub fn new(ctx: Ctx<'a>, owner: &'a str, fence: i64, item: i64, job: i64) -> Self {
@@ -66,7 +67,7 @@ impl<'a> ClaimedOutput<'a> {
         }
     }
 
-    /// Take a chunk of tool output. Writes at most every 250 ms unless `force` or progress rose; a
+    /// Take a chunk of tool output. Writes at most once a second unless `force` or progress rose; a
     /// busy database skips the write instead of delaying the tool.
     pub fn feed(&mut self, chunk: &[u8], force: bool) -> Result<()> {
         self.log.tool(chunk);
@@ -78,7 +79,7 @@ impl<'a> ClaimedOutput<'a> {
             && increased.is_none()
             && self
                 .flushed
-                .is_some_and(|when| when.elapsed() < Duration::from_millis(250))
+                .is_some_and(|when| self.ctx.clock.now_micros() - when < LOG_WRITE_INTERVAL_MICROS)
         {
             return Ok(());
         }
@@ -132,7 +133,7 @@ impl<'a> ClaimedOutput<'a> {
         } {
             Ok(tx) => tx,
             Err(Error::Busy) if !wait => {
-                self.flushed = Some(Instant::now());
+                self.flushed = Some(self.ctx.clock.now_micros());
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -163,22 +164,18 @@ impl<'a> ClaimedOutput<'a> {
         if !self.log.is_empty() {
             let text = self.log.text();
             if Jobs(ctx).set_item_log_tail(self.item, self.fence, &text)? {
-                let mut start = text.len().saturating_sub(EVENT_TAIL_LIMIT);
-                while !text.is_char_boundary(start) {
-                    start += 1;
-                }
                 Events(ctx).append(
                     self.job,
                     "job.log",
                     "job_item",
                     self.item,
-                    &serde_json::json!({"tail":&text[start..]}),
+                    &serde_json::json!({"item_id":self.item}),
                     Some(self.item),
                 )?;
             }
         }
         tx.commit()?;
-        self.flushed = Some(Instant::now());
+        self.flushed = Some(self.ctx.clock.now_micros());
         Ok(())
     }
 }
@@ -187,6 +184,15 @@ impl<'a> ClaimedOutput<'a> {
 mod tests {
     use super::*;
     use crate::{clock::FixedClock, db::Db, schema};
+
+    /// A clock the test moves by hand.
+    struct Steerable(std::sync::atomic::AtomicI64);
+
+    impl crate::clock::Clock for Steerable {
+        fn now_micros(&self) -> i64 {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
     fn seed(db: &Db) -> crate::db::Conn {
         let mut conn = db.conn().unwrap();
         schema::migrate(&mut conn).unwrap();
@@ -216,7 +222,7 @@ mod tests {
             1,
             1,
         );
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         output.feed(b"ATVPREP-PROGRESS 25\n", true).unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(
@@ -236,6 +242,55 @@ mod tests {
                 .unwrap(),
             25
         );
+    }
+
+    #[test]
+    fn the_log_tail_and_its_hint_are_written_at_most_once_a_second() {
+        let db = Db::memory().unwrap();
+        let conn = seed(&db);
+        let clock = Steerable(1_700_000_000_000_000.into());
+        let ctx = Ctx {
+            conn: conn.raw(),
+            clock: &clock,
+        };
+        let mut output = ClaimedOutput::new(ctx, "worker", 7, 1, 1);
+        let hints = || -> i64 {
+            conn.raw()
+                .query_row(
+                    "SELECT count(*) FROM events WHERE topic='job.log'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        output.feed(b"first\n", false).unwrap();
+        output.feed(b"second\n", false).unwrap();
+        output.feed(b"third\n", false).unwrap();
+        assert_eq!(hints(), 1);
+        let tail = |conn: &crate::db::Conn| -> String {
+            conn.raw()
+                .query_row("SELECT log_tail FROM job_items WHERE id=1", [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        assert!(!tail(&conn).contains("third"));
+        // A second later the next chunk writes again.
+        clock
+            .0
+            .fetch_add(1_000_000, std::sync::atomic::Ordering::SeqCst);
+        output.feed(b"later\n", false).unwrap();
+        assert_eq!(hints(), 2);
+        assert!(tail(&conn).contains("later"));
+        // A progress jump writes at once.
+        output.feed(b"ATVPREP-PROGRESS 50\n", false).unwrap();
+        assert_eq!(hints(), 3);
+        output.feed(b"fourth\n", false).unwrap();
+        assert_eq!(hints(), 3);
+        // The end of the item writes at once and loses nothing.
+        output.finish().unwrap();
+        assert_eq!(hints(), 4);
+        assert!(tail(&conn).contains("fourth"));
     }
 
     #[test]
@@ -269,8 +324,18 @@ mod tests {
         assert!(tail.contains("ATVPREP-PROGRESS 25\nATVPREP-PROGRESS 10\n"));
         assert!(tail.contains("bytes omitted"));
         assert!(tail.ends_with("\nEND\n"));
-        // The live event keeps its former size: it says the log moved, the log itself is read.
-        let event: String = conn
+        // The event is only a hint (ADR 0011): small, without the log text.
+        let sizes: Vec<i64> = conn
+            .raw()
+            .prepare("SELECT length(payload_json) FROM events WHERE topic='job.log'")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(!sizes.is_empty());
+        assert!(sizes.iter().all(|size| *size < 1024), "{sizes:?}");
+        let hint: String = conn
             .raw()
             .query_row(
                 "SELECT payload_json FROM events WHERE topic='job.log' ORDER BY id DESC LIMIT 1",
@@ -278,10 +343,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let event: serde_json::Value = serde_json::from_str(&event).unwrap();
-        let event = event["tail"].as_str().unwrap();
-        assert!(event.len() <= 8192);
-        assert!(event.ends_with("\nEND\n"));
+        assert!(!hint.contains("END"), "{hint}");
         let values: Vec<String> = conn
             .raw()
             .prepare("SELECT payload_json FROM events WHERE topic='job.progress' ORDER BY id")

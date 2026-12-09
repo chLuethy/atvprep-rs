@@ -5,7 +5,7 @@ use crate::{Error, Result};
 
 /// Migration stages in order; stage `n` takes a database from version `n - 1` to `n`.
 /// To extend: add `000N_name.sql`, append it here and raise [`VERSION`].
-const STAGES: [&str; 15] = [
+const STAGES: [&str; 16] = [
     include_str!("migrations/0001_base.sql"),
     include_str!("migrations/0002_cron.sql"),
     include_str!("migrations/0003_scan_action.sql"),
@@ -21,10 +21,11 @@ const STAGES: [&str; 15] = [
     include_str!("migrations/0013_recheck_sample_rate_plans.sql"),
     include_str!("migrations/0014_planned_steps.sql"),
     include_str!("migrations/0015_recheck_chunk_length.sql"),
+    include_str!("migrations/0016_events_created_index.sql"),
 ];
 
 /// The version this build creates and understands.
-pub const VERSION: i64 = 15;
+pub const VERSION: i64 = 16;
 
 /// Every table of the current schema.
 pub const TABLES: [&str; 23] = [

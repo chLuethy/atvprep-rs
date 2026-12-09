@@ -13,7 +13,6 @@ pub struct WorkerLimits {
     pub recovery_items: i64,
     pub recovery_attempts: i64,
     pub maintenance_batch: i64,
-    pub event_retention_days: i64,
 }
 
 impl Default for WorkerLimits {
@@ -22,7 +21,6 @@ impl Default for WorkerLimits {
             recovery_items: 100,
             recovery_attempts: 3,
             maintenance_batch: 100,
-            event_retention_days: 7,
         }
     }
 }
@@ -124,7 +122,6 @@ impl<'a> WorkerService<'a> {
                 })
         };
         let policy = RetentionPolicy {
-            event_days: days("event_retention_days", limits.event_retention_days)?,
             log_days: days("log_retention_days", 7)?,
             job_days: days("job_retention_days", 7)?,
             ..RetentionPolicy::default()

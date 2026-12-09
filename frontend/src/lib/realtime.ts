@@ -38,18 +38,27 @@ export const realtimeState = {
     const next = validateSnapshot(value);
     if (!next) return;
     setSnapshot(next);
-    const eventRows = (next.data ?? []).filter((row) => row.topic !== "job.log");
-    const tails = (next.data ?? []).filter((row) => row.topic === "job.log").map((row) => {
+    const eventRows: NonNullable<typeof next.data> = [];
+    const tails: LogTail[] = [];
+    for (const row of next.data ?? []) {
+      if (row.topic !== "job.log") {
+        eventRows.push(row);
+        continue;
+      }
+      // A job.log event is only a hint (ADR 0011); the text comes with the log_tail frame or from the
+      // item. A resync row without text carries nothing to show.
       const payload = row.payload as Record<string, unknown> | undefined;
-      return {
+      const text = payload?.text ?? payload?.log_tail;
+      if (typeof text !== "string") continue;
+      tails.push({
         type: "log_tail" as const,
         id: String(row.id ?? ""),
         sequence: typeof row.sequence === "number" ? row.sequence : -1,
         item_id: typeof row.item_id === "string" ? row.item_id : null,
         offset: typeof payload?.offset === "number" ? payload.offset : 0,
-        text: String(payload?.text ?? payload?.log_tail ?? "").slice(-8192),
-      };
-    });
+        text: text.slice(-8192),
+      });
+    }
     const nextEvents = eventRows.map((row) => ({
         type: "event" as const,
         id: String(row.id ?? ""),

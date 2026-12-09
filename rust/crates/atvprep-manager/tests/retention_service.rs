@@ -2,6 +2,7 @@
 use atvprep_manager::{
     clock::{Clock, FixedClock},
     db::{Conn, Db},
+    events::Events,
     repo::Ctx,
     schema,
     worker::service::{WorkerLimits, WorkerService},
@@ -11,6 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 const NOW: i64 = 1_700_000_000_000_000;
+const DAY: i64 = 86_400_000_000;
 fn count(conn: &Conn, table: &str) -> i64 {
     conn.raw()
         .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -258,4 +260,74 @@ fn runtime_retention_overrides_apply_and_invalid_policy_changes_nothing() {
             .is_err()
     );
     assert_eq!(count(&conn, "events"), before);
+}
+
+/// An event lives exactly the days of the setting `event_retention_days` (default seven): gone once
+/// `expires_at` has passed, not that long again later.
+#[test]
+fn an_event_lives_seven_days_not_fourteen() {
+    let db = Db::memory().unwrap();
+    let mut conn = db.conn().unwrap();
+    schema::migrate(&mut conn).unwrap();
+    conn.raw()
+        .execute(
+            "INSERT INTO jobs(id,action,status) VALUES(1,'verify','queued')",
+            [],
+        )
+        .unwrap();
+    let created = FixedClock(NOW);
+    Events(Ctx {
+        conn: conn.raw(),
+        clock: &created,
+    })
+    .append(1, "t", "job", 1, &serde_json::json!({}), None)
+    .unwrap();
+    let tick_at = |micros: i64| {
+        let clock = FixedClock(micros);
+        WorkerService::new(
+            Ctx {
+                conn: conn.raw(),
+                clock: &clock,
+            },
+            &conn,
+        )
+        .tick("maintenance", WorkerLimits::default())
+        .unwrap()
+        .events_pruned
+    };
+    assert_eq!(tick_at(NOW + 7 * DAY - 1), 0, "still within seven days");
+    assert_eq!(count(&conn, "events"), 1);
+    assert_eq!(
+        tick_at(NOW + 7 * DAY),
+        1,
+        "deleted once expires_at has passed"
+    );
+    assert_eq!(count(&conn, "events"), 0);
+}
+
+/// The duration comes from the setting at the time the event is created.
+#[test]
+fn an_event_lives_as_long_as_the_setting_says() {
+    let db = Db::memory().unwrap();
+    let mut conn = db.conn().unwrap();
+    schema::migrate(&mut conn).unwrap();
+    conn.raw()
+        .execute_batch(
+            "INSERT INTO jobs(id,action,status) VALUES(1,'verify','queued');
+             INSERT INTO runtime_settings(key,value_json,value_type,revision)
+             VALUES('event_retention_days','2','int',1);",
+        )
+        .unwrap();
+    let created = FixedClock(NOW);
+    Events(Ctx {
+        conn: conn.raw(),
+        clock: &created,
+    })
+    .append(1, "t", "job", 1, &serde_json::json!({}), None)
+    .unwrap();
+    let expires: String = conn
+        .raw()
+        .query_row("SELECT expires_at FROM events", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(expires, FixedClock(NOW + 2 * DAY).now());
 }

@@ -94,7 +94,9 @@ ffprobe = "/usr/bin/ffprobe"
 ```
 
 Unsichere Cookies sind nur für Loopback-Erprobungen vorgesehen. Hinter HTTPS `session_cookie_secure`
-aktivieren und die tatsächlichen Origins eintragen. Pfade an die Maschine anpassen.
+aktivieren und die tatsächlichen Origins eintragen. Die Pfade im Beispiel sind eine Vorlage; die
+tatsächlichen Pfade eines Hosts können abweichen (auf `mm` liegt die Datenbank am Altstandort
+`/home/chl/.local/state/atvprep-rust/`). Pfade an die Maschine anpassen.
 
 ```bash
 atvprep manager api --config config.toml
@@ -167,6 +169,21 @@ atvprep deploy gate open --database manager.sqlite --generation 4
 
 Die Zahl ist ein Beispiel, kein fester Wert. Bei fehlgeschlagener Offline-Migration zunächst Ursache
 und Schema prüfen; `finish-migration` ist keine pauschale Fehlerquittierung.
+
+### Optional: Datenbankdatei verkleinern (`VACUUM`)
+
+Die Aufbewahrung löscht abgelaufene Ereignisse (Einstellung `event_retention_days`, Standard sieben Tage, gilt beim Anlegen eines Ereignisses), die Datei schrumpft dadurch nicht. Ein einmaliges
+`VACUUM` gibt den Platz frei. Es gehört ins Releasefenster, bei gestopptem Dienst (alle API-/Worker-
+Dienste und Servarr-Imports angehalten) und erst nach dem erfolgreichen Backup:
+
+```bash
+sqlite3 manager.sqlite 'VACUUM;'
+```
+
+Platzbedarf: `VACUUM` baut die Datenbank neu auf und braucht dafür etwa die Grösse der Datenbank
+zusätzlich frei (im Verzeichnis der Datenbank und im temporären Verzeichnis). Das Eigentümer- und
+Dateimodus-Verhalten der Datei bleibt erhalten, wenn der Befehl unter dem Eigentümer der Datenbank
+läuft. Der Schritt ist optional und einmalig, nicht Teil jedes Releases.
 
 ## Rollback und Nachweise
 
