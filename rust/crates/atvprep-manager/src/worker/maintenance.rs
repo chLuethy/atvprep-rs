@@ -206,10 +206,7 @@ impl<'a> MaintenanceLease<'a> {
         if !self.held(owner_id)? {
             return Ok(0);
         }
-        let mut statement = self
-            .ctx
-            .conn
-            .prepare("SELECT id FROM events WHERE expires_at <= ?1 ORDER BY id LIMIT ?2")?;
+        let mut statement = self.ctx.conn.prepare(EXPIRED_EVENT_IDS_SQL)?;
         let ids = statement
             .query_map(rusqlite::params![cutoff, batch_size], |row| {
                 row.get::<_, i64>(0)
@@ -417,6 +414,11 @@ impl<'a> MaintenanceLease<'a> {
     }
 }
 
+/// Ordered by `expires_at, id` so `idx_events_expiry` serves both the filter and the order.
+/// `ORDER BY id` alone makes SQLite scan the whole table whenever nothing has expired (#180).
+const EXPIRED_EVENT_IDS_SQL: &str =
+    "SELECT id FROM events WHERE expires_at <= ?1 ORDER BY expires_at, id LIMIT ?2";
+
 #[cfg(test)]
 mod tests {
     use crate::clock::FixedClock;
@@ -424,7 +426,27 @@ mod tests {
     use crate::repo::Ctx;
     use crate::schema::migrate;
 
-    use super::MaintenanceLease;
+    use super::{EXPIRED_EVENT_IDS_SQL, MaintenanceLease};
+
+    /// The maintenance loop runs this every second; a table scan here costs a core on a large
+    /// database (#180).
+    #[test]
+    fn expired_event_lookup_uses_the_expiry_index_instead_of_scanning_events() {
+        let database = Db::memory().unwrap();
+        let mut conn = database.conn().unwrap();
+        migrate(&mut conn).unwrap();
+        let plan: Vec<String> = conn
+            .raw()
+            .prepare(&format!("EXPLAIN QUERY PLAN {EXPIRED_EVENT_IDS_SQL}"))
+            .unwrap()
+            .query_map(["9999-01-01 00:00:00.000000", "10"], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let plan = plan.join(" | ");
+        assert!(plan.contains("idx_events_expiry"), "{plan}");
+        assert!(!plan.contains("SCAN events"), "{plan}");
+    }
 
     #[test]
     fn only_one_owner_holds_a_live_lease_and_stale_tokens_cannot_release() {
