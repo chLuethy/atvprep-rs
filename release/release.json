@@ -1,17 +1,17 @@
 {
-  "version": "0.10.3",
+  "version": "0.10.4",
   "assets": [
     {
       "platform": "linux-x86_64",
-      "url": "https://github.com/chLuethy/atvprep-rs/releases/download/v0.10.3/atvprep-linux-x86_64",
-      "sha256": "9a2aa4bbaeeaec3fab9fde83243b7287a53556da51cd3cbc6ae0edee9a01938c",
-      "size": 20520592
+      "url": "https://github.com/chLuethy/atvprep-rs/releases/download/v0.10.4/atvprep-linux-x86_64",
+      "sha256": "4473991b4a7555bbe3b90443399e5be77ec4747ebfdd16416bcce859cbd1fadd",
+      "size": 20553288
     },
     {
       "platform": "linux-aarch64",
-      "url": "https://github.com/chLuethy/atvprep-rs/releases/download/v0.10.3/atvprep-linux-aarch64",
-      "sha256": "454543da1ff244fd122db9443b9c0b4703426a8d655f0554133397e8b72a7788",
-      "size": 19528928
+      "url": "https://github.com/chLuethy/atvprep-rs/releases/download/v0.10.4/atvprep-linux-aarch64",
+      "sha256": "8e483908556eb36fd46351eea567530d46f4007a58f43c0127b500aebbc84dbe",
+      "size": 19532768
     }
   ]
 }
