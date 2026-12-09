@@ -105,7 +105,7 @@ _Avoid_: Action als String vergleichen, Job-Typ
 Der Zustand eines Scan-Laufs (`ScanStatus`), getrennt vom Job-Lebenszyklus: `queued`, `claimed`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted`. Terminal sind `succeeded`, `failed`, `cancelled` und `interrupted`.
 
 **Ereignis**:
-Ein dauerhaft gespeicherter, nur anhängbarer Eintrag über etwas, das im Manager geschah: Auftrag angelegt, Item-Übergang, Fortschritt, Scan beendet, Log aktualisiert. Die Oberfläche bekommt Ereignisse über die Verbindung in Echtzeit und beim Wiederverbinden nachgeliefert. Ein Ereignis läuft nach der eingestellten Aufbewahrung (Standard sieben Tage) ab und wird nur dann gelöscht.
+Ein dauerhaft gespeicherter, nur anhängbarer Eintrag über etwas, das im Manager geschah: Auftrag angelegt, Item-Übergang, Fortschritt, Scan beendet, Log aktualisiert. Die Oberfläche bekommt Ereignisse über die Verbindung in Echtzeit und beim Wiederverbinden nachgeliefert. Ein Ereignis läuft nach der Aufbewahrung ab, die beim Anlegen eingestellt ist (`event_retention_days`, Standard sieben Tage), und wird nur dann gelöscht. Eine spätere Änderung der Einstellung gilt nur für neue Ereignisse.
 _Avoid_: Event (nur im Code), Log-Eintrag
 
 **Log-Tail**:

@@ -32,7 +32,7 @@ pub(crate) struct EventRow {
     pub(crate) topic: String,
     entity_type: String,
     entity_id: i64,
-    payload: String,
+    pub(crate) payload: String,
     pub(crate) created: String,
 }
 

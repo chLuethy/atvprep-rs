@@ -261,7 +261,7 @@ async fn replay(
             return Ok(());
         }
         scanned = rows.last().map_or(scanned, |row| row.id);
-        carry.extend(rows);
+        carry.extend(rows.into_iter().filter(data::has_frame));
         carry = read_events::coalesce(carry);
         let frame_size = |row: &read_events::EventRow| {
             serde_json::to_vec(&data::frame(row, opaque)).map_or(usize::MAX, |frame| frame.len())

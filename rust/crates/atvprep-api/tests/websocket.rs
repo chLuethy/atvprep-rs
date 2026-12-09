@@ -405,3 +405,34 @@ async fn a_scan_that_ends_reaches_the_socket_as_scan_finished() {
         json!({"status":"succeeded","trigger":"scheduled"})
     );
 }
+
+/// A hint whose item has no log tail any more (after retention) yields no empty `log_tail` frame,
+/// neither in the replay nor live.
+#[tokio::test]
+async fn a_log_hint_without_log_tail_sends_no_frame() {
+    let fixture = Fixture::new().await;
+    let conn = fixture.state.db.conn().unwrap();
+    conn.raw().execute_batch("INSERT INTO library_roots(id,name,canonical_path) VALUES(1,'Movies','/library');
+        INSERT INTO media_files(id,root_id,relative_path,kind,suffix,size,mtime_ns,fingerprint,discovery_state,compliance_state,workflow_state,desired_action) VALUES(1,1,'film.mp4','video','.mp4',1,1,'fp','present','clean','idle','none');
+        INSERT INTO job_items(id,job_id,media_file_id,action,position,status) VALUES(1,1,1,'verify',0,'queued');").unwrap();
+    let hint = |id: i64| {
+        conn.raw().execute("INSERT INTO events(id,job_id,item_id,topic,entity_type,entity_id,payload_json) VALUES(?1,1,1,'job.log','item',1,'{\"item_id\":1}')",[id]).unwrap();
+    };
+    hint(1);
+    fixture.event(2);
+    let mut socket = fixture.connect("", Some("http://testserver"), true).await;
+    assert_eq!(frame(&mut socket).await["type"], "hello");
+    let replayed = frame(&mut socket).await;
+    assert_eq!(
+        (replayed["type"].as_str(), replayed["sequence"].as_i64()),
+        (Some("event"), Some(2))
+    );
+    hint(3);
+    fixture.event(4);
+    let live = frame(&mut socket).await;
+    assert_eq!(
+        (live["type"].as_str(), live["sequence"].as_i64()),
+        (Some("event"), Some(4))
+    );
+    socket.close(None).await.unwrap();
+}

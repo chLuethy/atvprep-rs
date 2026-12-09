@@ -7,8 +7,18 @@ use crate::models::Event;
 use crate::repo::Ctx;
 use crate::{Error, Result};
 
-/// How long an event is kept before retention may delete it.
-pub(crate) const EVENT_RETENTION_MICROS: i64 = 7 * 86_400 * 1_000_000;
+const MICROS_PER_DAY: i64 = 86_400 * 1_000_000;
+
+/// The moment an event created at `now` expires: the setting `event_retention_days` (default
+/// seven days) after creation. An unusable stored value counts as the default.
+pub(crate) fn expires_at_micros(ctx: Ctx<'_>, now: i64) -> Result<String> {
+    let days = crate::settings::Settings(ctx)
+        .get("event_retention_days")?
+        .and_then(|setting| setting.value.as_i64())
+        .filter(|days| (1..=crate::settings::MAX_RETENTION_DAYS).contains(days))
+        .unwrap_or(7);
+    Ok(format_micros(now + days * MICROS_PER_DAY))
+}
 
 pub struct Events<'a>(pub Ctx<'a>);
 
@@ -34,6 +44,7 @@ impl Events<'_> {
             return Err(Error::Invalid(format!("unknown job id: {job_id}")));
         }
         let now = self.0.clock.now_micros();
+        let expires_at = expires_at_micros(self.0, now)?;
         self.0.conn.execute(
             "INSERT INTO events(job_id, item_id, topic, entity_type, entity_id, payload_json,
                                 created_at, expires_at)
@@ -46,7 +57,7 @@ impl Events<'_> {
                 entity_id,
                 payload.to_string(),
                 format_micros(now),
-                format_micros(now + EVENT_RETENTION_MICROS),
+                expires_at,
             ],
         )?;
         Ok(self.0.conn.query_row(

@@ -132,6 +132,10 @@ async fn publisher(state: AppState) {
         if let Ok(rows) = rows {
             delay = Duration::from_millis(50);
             for row in rows {
+                if !super::data::has_frame(&row) {
+                    after = row.id;
+                    continue;
+                }
                 let message = super::data::frame(&row, &opaque);
                 if row.topic == "job.log" {
                     let key = row

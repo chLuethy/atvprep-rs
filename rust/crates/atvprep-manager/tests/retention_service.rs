@@ -262,7 +262,8 @@ fn runtime_retention_overrides_apply_and_invalid_policy_changes_nothing() {
     assert_eq!(count(&conn, "events"), before);
 }
 
-/// An event lives exactly seven days (`EVENT_RETENTION_MICROS`): gone once `expires_at` has passed, not 7 days later.
+/// An event lives exactly the days of the setting `event_retention_days` (default seven): gone once
+/// `expires_at` has passed, not that long again later.
 #[test]
 fn an_event_lives_seven_days_not_fourteen() {
     let db = Db::memory().unwrap();
@@ -302,4 +303,31 @@ fn an_event_lives_seven_days_not_fourteen() {
         "deleted once expires_at has passed"
     );
     assert_eq!(count(&conn, "events"), 0);
+}
+
+/// The duration comes from the setting at the time the event is created.
+#[test]
+fn an_event_lives_as_long_as_the_setting_says() {
+    let db = Db::memory().unwrap();
+    let mut conn = db.conn().unwrap();
+    schema::migrate(&mut conn).unwrap();
+    conn.raw()
+        .execute_batch(
+            "INSERT INTO jobs(id,action,status) VALUES(1,'verify','queued');
+             INSERT INTO runtime_settings(key,value_json,value_type,revision)
+             VALUES('event_retention_days','2','int',1);",
+        )
+        .unwrap();
+    let created = FixedClock(NOW);
+    Events(Ctx {
+        conn: conn.raw(),
+        clock: &created,
+    })
+    .append(1, "t", "job", 1, &serde_json::json!({}), None)
+    .unwrap();
+    let expires: String = conn
+        .raw()
+        .query_row("SELECT expires_at FROM events", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(expires, FixedClock(NOW + 2 * DAY).now());
 }

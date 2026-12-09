@@ -158,7 +158,7 @@ und Schema prüfen; `finish-migration` ist keine pauschale Fehlerquittierung.
 
 ### Optional: Datenbankdatei verkleinern (`VACUUM`)
 
-Die Aufbewahrung löscht abgelaufene Ereignisse, die Datei schrumpft dadurch nicht. Ein einmaliges
+Die Aufbewahrung löscht abgelaufene Ereignisse (Einstellung `event_retention_days`, Standard sieben Tage, gilt beim Anlegen eines Ereignisses), die Datei schrumpft dadurch nicht. Ein einmaliges
 `VACUUM` gibt den Platz frei. Es gehört ins Releasefenster, bei gestopptem Dienst (alle API-/Worker-
 Dienste und Servarr-Imports angehalten) und erst nach dem erfolgreichen Backup:
 

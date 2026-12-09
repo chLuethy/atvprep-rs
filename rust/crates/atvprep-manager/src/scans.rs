@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, named_params};
 
 use crate::clock::format_micros;
-use crate::events::EVENT_RETENTION_MICROS;
+use crate::events::expires_at_micros;
 use crate::models::ScanRun;
 use crate::repo::Ctx;
 use crate::state_machine::ScanStatus;
@@ -145,6 +145,7 @@ impl Scans<'_> {
     /// Tell the event feed that a scan of the root came to an end, so open views can reload.
     fn record_finished(&self, scan: &ScanRun) -> Result<()> {
         let now = self.0.clock.now_micros();
+        let expires_at = expires_at_micros(self.0, now)?;
         let payload =
             serde_json::json!({ "status": scan.status.as_str(), "trigger": scan.trigger });
         self.0.conn.execute(
@@ -154,7 +155,7 @@ impl Scans<'_> {
                 scan.root_id,
                 payload.to_string(),
                 format_micros(now),
-                format_micros(now + EVENT_RETENTION_MICROS),
+                expires_at,
             ],
         )?;
         Ok(())

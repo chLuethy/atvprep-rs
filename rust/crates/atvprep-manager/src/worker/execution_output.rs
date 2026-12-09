@@ -4,7 +4,7 @@ use super::{
     logs::{ITEM_LOG_LIMIT, ItemLog},
 };
 use crate::{Error, Result, events::Events, jobs::Jobs, repo::Ctx};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 struct NonblockingWrite<'a> {
     conn: &'a rusqlite::Connection,
@@ -28,7 +28,7 @@ impl Drop for NonblockingWrite<'_> {
 
 /// The least time between two writes of the log tail, and so of two `job.log` hints (ADR 0011).
 /// A progress jump and the end of an item write at once.
-const LOG_WRITE_INTERVAL: Duration = Duration::from_secs(1);
+const LOG_WRITE_INTERVAL_MICROS: i64 = 1_000_000;
 
 /// The fenced sink of one running item: progress, step lines and tool output, written to the item
 /// (`progress`, `log_tail`) and announced as `job.progress` and `job.log`. The `job.log` event is
@@ -50,7 +50,7 @@ pub(super) struct ClaimedOutput<'a> {
     parser: FfmpegProgress,
     log: ItemLog,
     progress: Option<u8>,
-    flushed: Option<Instant>,
+    flushed: Option<i64>,
 }
 impl<'a> ClaimedOutput<'a> {
     pub fn new(ctx: Ctx<'a>, owner: &'a str, fence: i64, item: i64, job: i64) -> Self {
@@ -79,7 +79,7 @@ impl<'a> ClaimedOutput<'a> {
             && increased.is_none()
             && self
                 .flushed
-                .is_some_and(|when| when.elapsed() < LOG_WRITE_INTERVAL)
+                .is_some_and(|when| self.ctx.clock.now_micros() - when < LOG_WRITE_INTERVAL_MICROS)
         {
             return Ok(());
         }
@@ -133,7 +133,7 @@ impl<'a> ClaimedOutput<'a> {
         } {
             Ok(tx) => tx,
             Err(Error::Busy) if !wait => {
-                self.flushed = Some(Instant::now());
+                self.flushed = Some(self.ctx.clock.now_micros());
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -175,7 +175,7 @@ impl<'a> ClaimedOutput<'a> {
             }
         }
         tx.commit()?;
-        self.flushed = Some(Instant::now());
+        self.flushed = Some(self.ctx.clock.now_micros());
         Ok(())
     }
 }
@@ -184,6 +184,15 @@ impl<'a> ClaimedOutput<'a> {
 mod tests {
     use super::*;
     use crate::{clock::FixedClock, db::Db, schema};
+
+    /// A clock the test moves by hand.
+    struct Steerable(std::sync::atomic::AtomicI64);
+
+    impl crate::clock::Clock for Steerable {
+        fn now_micros(&self) -> i64 {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
     fn seed(db: &Db) -> crate::db::Conn {
         let mut conn = db.conn().unwrap();
         schema::migrate(&mut conn).unwrap();
@@ -213,7 +222,7 @@ mod tests {
             1,
             1,
         );
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         output.feed(b"ATVPREP-PROGRESS 25\n", true).unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(
@@ -239,7 +248,7 @@ mod tests {
     fn the_log_tail_and_its_hint_are_written_at_most_once_a_second() {
         let db = Db::memory().unwrap();
         let conn = seed(&db);
-        let clock = FixedClock(1_700_000_000_000_000);
+        let clock = Steerable(1_700_000_000_000_000.into());
         let ctx = Ctx {
             conn: conn.raw(),
             clock: &clock,
@@ -266,14 +275,21 @@ mod tests {
                 .unwrap()
         };
         assert!(!tail(&conn).contains("third"));
+        // A second later the next chunk writes again.
+        clock
+            .0
+            .fetch_add(1_000_000, std::sync::atomic::Ordering::SeqCst);
+        output.feed(b"later\n", false).unwrap();
+        assert_eq!(hints(), 2);
+        assert!(tail(&conn).contains("later"));
         // A progress jump writes at once.
         output.feed(b"ATVPREP-PROGRESS 50\n", false).unwrap();
-        assert_eq!(hints(), 2);
+        assert_eq!(hints(), 3);
         output.feed(b"fourth\n", false).unwrap();
-        assert_eq!(hints(), 2);
+        assert_eq!(hints(), 3);
         // The end of the item writes at once and loses nothing.
         output.finish().unwrap();
-        assert_eq!(hints(), 3);
+        assert_eq!(hints(), 4);
         assert!(tail(&conn).contains("fourth"));
     }
 

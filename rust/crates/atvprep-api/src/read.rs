@@ -175,7 +175,7 @@ mod tests {
             .unwrap();
         let plan = plan.join("\n");
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
-        assert!(plan.contains("USING INDEX"), "{plan}");
+        assert!(plan.contains("idx_events_created_at_id"), "{plan}");
     }
 
     #[test]
