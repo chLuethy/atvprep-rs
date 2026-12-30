@@ -151,6 +151,7 @@ impl Library {
             shutdown: None,
             approvals: ApprovalVerifier::new(SECRET).map(std::sync::Arc::new),
             session_idle_seconds: 3600,
+            applications: Vec::new(),
         };
         let _ = execute_claimed(ctx, item.id, "worker", fence, &config);
         let item = Jobs(ctx).get_item(item.id).unwrap().unwrap();

@@ -1,6 +1,16 @@
 //! Manager API process entry point.
-use atvprep_api::{auth::load_master_token, config::load_config, state::AppState};
-use atvprep_manager::{db::Db, library::LibraryRoots, repo::Ctx, schema};
+use atvprep_api::{
+    auth::load_master_token,
+    config::{ManagerConfig, load_config},
+    state::AppState,
+};
+use atvprep_manager::{
+    db::Db,
+    library::LibraryRoots,
+    repo::Ctx,
+    schema,
+    worker::reread::{AppKind, Application},
+};
 use clap::{Arg, Command, error::ErrorKind};
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -178,7 +188,7 @@ fn verify_database(path: &Path) -> Result<(), &'static str> {
     }
 }
 
-fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), &'static str> {
+fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), String> {
     let mut config = load_config(config_path).map_err(|_| "cannot load configuration")?;
     if config.api_secret.as_deref().is_none_or(str::is_empty) {
         config.api_secret = if let Some(path) = &config.master_token_file {
@@ -189,6 +199,7 @@ fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), &'
                 .filter(|value| !value.is_empty())
         };
     }
+    let applications = applications(&config)?;
     // Validate security configuration before touching the configured database path.
     AppState::new(
         Db::memory().map_err(|_| "cannot validate configuration")?,
@@ -225,7 +236,7 @@ fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), &'
         Some(directory) => state.with_web_dist(directory),
         None => state.with_embedded_web(),
     };
-    let worker = start_worker(&state)?;
+    let worker = start_worker(&state, applications)?;
     let worker_probe = worker.clone();
     let database = state.db.clone();
     let clock = state.clock.clone();
@@ -265,12 +276,32 @@ fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), &'
                 }
             })
             .await
-            .map_err(|_| "API server failed")
+            .map_err(|_| "API server failed".to_owned())
     })
+}
+
+/// The applications of the configuration file, so that a mistake shows at start and not after
+/// hours of encoding.
+fn applications(config: &ManagerConfig) -> Result<Vec<Application>, String> {
+    let sections = [
+        (AppKind::Radarr, &config.radarr),
+        (AppKind::Sonarr, &config.sonarr),
+        (AppKind::Whisparr, &config.whisparr),
+    ];
+    let mut applications = Vec::new();
+    for (app, section) in sections {
+        applications.extend(Application::load(
+            app,
+            section.url.as_deref(),
+            section.api_key_file.as_deref(),
+        )?);
+    }
+    Ok(applications)
 }
 
 fn start_worker(
     state: &AppState,
+    applications: Vec<Application>,
 ) -> Result<Option<Arc<atvprep_manager::worker::runtime::WorkerHandle>>, &'static str> {
     use atvprep_manager::worker::{
         execution::ExecutionConfig,
@@ -321,6 +352,7 @@ fn start_worker(
             approvals,
             session_idle_seconds: i64::try_from(config.session_idle_ttl_seconds)
                 .map_err(|_| "invalid session idle TTL")?,
+            applications,
         },
         ffprobe_executable: ffprobe,
         scan: ScanOptions {

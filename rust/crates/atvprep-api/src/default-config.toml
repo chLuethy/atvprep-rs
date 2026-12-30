@@ -25,3 +25,14 @@ max_probe_workers = 2
 command = ["atvprep"]
 fix_extra_args = []
 convert_extra_args = []
+
+# Optional: tell the application to reread a movie or series after Prepare changed its file name.
+# [radarr]
+# url = "http://127.0.0.1:7878"
+# api_key_file = "/etc/atvprep-manager/radarr.key"
+# [sonarr]
+# url = "http://127.0.0.1:8989"
+# api_key_file = "/etc/atvprep-manager/sonarr.key"
+# [whisparr]
+# url = "http://127.0.0.1:6969"
+# api_key_file = "/etc/atvprep-manager/whisparr.key"

@@ -1,9 +1,10 @@
 //! The Sonarr/Radarr custom-script hook (port of `atvprep/servarr_hook.py`).
 //!
-//! `atvprep-hook <sourcePath> <destinationFilePath>`: stdout carries only `[MediaFile] <path>`;
-//! everything else goes to the console, which the caller points at stderr. Exit codes: 0 ok,
-//! 2 usage, 3 analysis (including a missing or unreadable source), 4 no output or any other
-//! failure, 5 ffmpeg, 6 compliance blockers or a video that needs a re-encode.
+//! `atvprep-hook <sourcePath> <destinationFilePath>`: stdout carries only `[MediaFile] <path>` or,
+//! when the video needs a re-encode, `[MoveStatus] DeferMove` (the application then imports the
+//! unchanged file, ADR 0012); everything else goes to the console, which the caller points at
+//! stderr. Exit codes: 0 ok (including a deferred import), 2 usage, 3 analysis (including a missing
+//! or unreadable source), 4 no output or any other failure, 5 ffmpeg, 6 compliance blockers.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -48,6 +49,15 @@ fn strerror(error: &std::io::Error) -> String {
 fn name_of(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// Write the one line Sonarr and Radarr read and return the exit code: a failed write must not
+/// look like success.
+fn answer(stdout: &mut dyn Write, line: &str) -> i32 {
+    if writeln!(stdout, "{line}").is_err() || stdout.flush().is_err() {
+        return exit_code(None);
+    }
+    0
 }
 
 /// Run the hook. `args` are the arguments after the program name.
@@ -108,12 +118,13 @@ pub fn run_hook(args: &[OsString], ctx: &mut RunContext, stdout: &mut dyn Write)
     };
 
     if result.outcome == Outcome::EncodeNotAllowed {
-        // A video encode needs the user's decision; the hook neither does it nor reports success.
+        // A video encode needs the user's decision. The application imports the unchanged file
+        // itself, so it can be prepared in the manager afterwards (ADR 0012).
         ctx.console.print(&format!(
-            "{}: the video needs a re-encode; the file was left unchanged. Re-encode it from the manager.",
+            "{}: the video needs a re-encode; importing the file unchanged. Prepare it in the manager with \"Encode audio and video\".",
             name_of(&source)
         ));
-        return 6;
+        return answer(stdout, "[MoveStatus] DeferMove");
     }
     if !result.ok() {
         let kind = result.error_kind.map_or("", ErrorKind::as_str);
@@ -133,9 +144,5 @@ pub fn run_hook(args: &[OsString], ctx: &mut RunContext, stdout: &mut dyn Write)
 
     // No output means the destination is the source MP4 itself and it was already clean.
     let media = result.output.unwrap_or(final_mp4);
-    // Sonarr and Radarr read this line, so a failed write must not look like success.
-    if writeln!(stdout, "[MediaFile] {}", media.display()).is_err() || stdout.flush().is_err() {
-        return exit_code(None);
-    }
-    0
+    answer(stdout, &format!("[MediaFile] {}", media.display()))
 }

@@ -11,7 +11,7 @@ use atvprep_core::stages::StageReporter;
 use crate::Environment;
 use crate::sink::SharedSink;
 
-/// Run the hook: stdout gets the `[MediaFile]` line, stderr everything else (prepare's console
+/// Run the hook: stdout gets the `[MediaFile]` or `[MoveStatus]` line, stderr everything else (prepare's console
 /// and machine lines included).
 pub fn run(
     args: &[OsString],

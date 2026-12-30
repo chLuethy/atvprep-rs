@@ -14,7 +14,7 @@ describe("prepareConfirm", () => {
     const plan = prepareConfirm({ suffix: ".mkv" }, false);
 
     expect(plan.reencode).toBe(false);
-    expect(plan.lines).toEqual(["Prepare writes an MP4 next to this .mkv file. The original is kept."]);
+    expect(plan.lines).toEqual(["Prepare writes an MP4 next to this .mkv file. The original is kept. The managing application keeps using the original."]);
   });
 
   it("another container loses its original only after verification while the setting is on", () => {

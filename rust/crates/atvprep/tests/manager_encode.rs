@@ -4,13 +4,16 @@
 //! over short, generated files. A missing tool fails these tests; nothing is skipped.
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use atvprep_core::encode::EncodeAllowance::{self, All, Audio, Copy};
 use atvprep_core::encode::EncodeNeed;
+use atvprep_manager::worker::reread::{AppKind, Application};
 use atvprep_manager::{
     Error,
     approval::{ApprovalItem, ApprovalVerifier, PREPARE_POLICY, ScheduleParams},
@@ -157,6 +160,7 @@ fn world_profiled(
     let dir = tempfile::tempdir().unwrap();
     let root_path = dir.path().canonicalize().unwrap();
     for (name, make, _) in files {
+        std::fs::create_dir_all(root_path.join(name).parent().unwrap()).unwrap();
         make(&root_path.join(name));
     }
     let db = Db::memory().unwrap();
@@ -206,8 +210,35 @@ fn world_profiled(
         new.encode_media.insert(*id, *allowance);
     }
     let job = Jobs(ctx).create(&new).unwrap();
+    sign_items(ctx, job.id, delete_original, force, profile);
+    let mut lease = MediaExecutorLease::new(ctx);
+    assert!(lease.acquire("worker", 600).unwrap());
+    let fence = lease.fencing_token.unwrap();
+    let config = ExecutionConfig {
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_atvprep")),
+        environment: BTreeMap::from([("PATH".to_owned(), search_path())]),
+        timeout: Duration::from_secs(120),
+        grace: Duration::from_secs(2),
+        lease_seconds: 600,
+        shutdown: None,
+        approvals: ApprovalVerifier::new(SECRET).map(Arc::new),
+        session_idle_seconds: 3600,
+        applications: Vec::new(),
+    };
+    World {
+        dir,
+        conn,
+        media,
+        job: job.id,
+        fence,
+        config,
+    }
+}
+
+/// Sign every item of `job` as the API does when the operator queues or retries it.
+fn sign_items(ctx: Ctx<'_>, job: i64, delete_original: bool, force: bool, profile: TargetProfile) {
     let verifier = ApprovalVerifier::new(SECRET).unwrap();
-    for mut item in Jobs(ctx).items(job.id).unwrap() {
+    for mut item in Jobs(ctx).items(job).unwrap() {
         let recorded = InputSnapshots(ctx).get_for_item(item.id).unwrap().unwrap();
         let identity = [
             recorded["file_device"].clone(),
@@ -219,7 +250,7 @@ fn world_profiled(
             .expect("every item records its allowance");
         let mac = verifier.sign(
             &ApprovalItem {
-                job_id: job.id,
+                job_id: job,
                 media_id: item.media_file_id,
                 action: "fix",
                 identity: &identity,
@@ -240,27 +271,6 @@ fn world_profiled(
                 rusqlite::params![item.settings_snapshot.to_string(), item.id],
             )
             .unwrap();
-    }
-    let mut lease = MediaExecutorLease::new(ctx);
-    assert!(lease.acquire("worker", 600).unwrap());
-    let fence = lease.fencing_token.unwrap();
-    let config = ExecutionConfig {
-        executable: PathBuf::from(env!("CARGO_BIN_EXE_atvprep")),
-        environment: BTreeMap::from([("PATH".to_owned(), search_path())]),
-        timeout: Duration::from_secs(120),
-        grace: Duration::from_secs(2),
-        lease_seconds: 600,
-        shutdown: None,
-        approvals: ApprovalVerifier::new(SECRET).map(Arc::new),
-        session_idle_seconds: 3600,
-    };
-    World {
-        dir,
-        conn,
-        media,
-        job: job.id,
-        fence,
-        config,
     }
 }
 
@@ -1041,10 +1051,20 @@ fn an_item_without_a_profile_is_refused_for_good() {
 /// them under `encode`, signed as the API signs it when the operator turns it on. Nothing is queued
 /// yet: [`World::run_schedule`] does that.
 fn schedule_world(files: &[(&str, MakeFile)], encode: EncodeAllowance) -> World {
+    schedule_world_with(files, encode, false)
+}
+
+/// Like [`schedule_world`], with the setting „Original löschen“ as `delete_original`.
+fn schedule_world_with(
+    files: &[(&str, MakeFile)],
+    encode: EncodeAllowance,
+    delete_original: bool,
+) -> World {
     require_media_tools(&search_path());
     let dir = tempfile::tempdir().unwrap();
     let root_path = dir.path().canonicalize().unwrap();
     for (name, make) in files {
+        std::fs::create_dir_all(root_path.join(name).parent().unwrap()).unwrap();
         make(&root_path.join(name));
     }
     let db = Db::memory().unwrap();
@@ -1078,6 +1098,7 @@ fn schedule_world(files: &[(&str, MakeFile)], encode: EncodeAllowance) -> World 
         shutdown: None,
         approvals: ApprovalVerifier::new(SECRET).map(Arc::new),
         session_idle_seconds: 3600,
+        applications: Vec::new(),
     };
     let world = World {
         dir,
@@ -1094,10 +1115,13 @@ fn schedule_world(files: &[(&str, MakeFile)], encode: EncodeAllowance) -> World 
         root_id: Some(root.id),
         compliance_state: None,
         max_files: 6,
-        delete_original: false,
+        delete_original,
         encode,
         profile: TargetProfile::default(),
     };
+    Settings(world.ctx(&clock))
+        .set_many(&[("delete_original", json!(delete_original))], "test", None)
+        .unwrap();
     let mac = ApprovalVerifier::new(SECRET)
         .unwrap()
         .sign_schedule(&params, 1, 1_700_000_000);
@@ -1380,5 +1404,402 @@ fn a_new_mp4_that_fails_verification_ends_the_log_with_the_cause() {
     assert!(
         last.starts_with("Failed: verification_failed: ") && !last.contains("exited with code"),
         "{steps:#?}"
+    );
+}
+
+// Neu einlesen (#185): after a preparation that changed the file name, Radarr is told to look again.
+
+const API_KEY: &str = "radarr-key-0123456789abcdef";
+
+#[derive(Debug, Clone)]
+struct Request {
+    line: String,
+    api_key: Option<String>,
+    body: String,
+}
+
+/// Radarr, Sonarr or Whisparr that knows the entries in `folders` (ids from 1) and records what
+/// it is asked. Like the real one, it lists only under its own path.
+struct FakeServarr {
+    url: String,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+#[derive(Clone, Copy)]
+struct Behaviour {
+    status: u16,
+    delay: Duration,
+}
+
+const WORKING: Behaviour = Behaviour {
+    status: 200,
+    delay: Duration::ZERO,
+};
+
+impl FakeServarr {
+    /// A Radarr.
+    fn start(folders: &[&str]) -> Self {
+        Self::behaving(folders, WORKING)
+    }
+
+    /// A Sonarr that knows the series in `folders`.
+    fn sonarr(folders: &[&str]) -> Self {
+        Self::listing("GET /api/v3/series ", folders, WORKING)
+    }
+
+    /// A Whisparr v3, which lists and takes commands as a Radarr does.
+    fn whisparr(folders: &[&str]) -> Self {
+        Self::start(folders)
+    }
+
+    fn behaving(folders: &[&str], behaviour: Behaviour) -> Self {
+        Self::listing("GET /api/v3/movie ", folders, behaviour)
+    }
+
+    fn listing(list: &'static str, folders: &[&str], behaviour: Behaviour) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let entries: Vec<serde_json::Value> = folders
+            .iter()
+            .zip(1..)
+            .map(|(folder, id)| json!({"id": id, "path": format!("/movies/{folder}")}))
+            .collect();
+        let entries = serde_json::Value::Array(entries).to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut request = Request {
+                    line: line.trim().to_owned(),
+                    api_key: None,
+                    body: String::new(),
+                };
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    let Some((name, value)) = header.trim().split_once(':') else {
+                        break;
+                    };
+                    match name.to_ascii_lowercase().as_str() {
+                        "x-api-key" => request.api_key = Some(value.trim().to_owned()),
+                        "content-length" => length = value.trim().parse().unwrap(),
+                        _ => {}
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                request.body = String::from_utf8(body).unwrap();
+                let (status, answer) = if request.line.starts_with(list) {
+                    (behaviour.status, entries.as_str())
+                } else if request.line.starts_with("POST ") {
+                    (behaviour.status, "{}")
+                } else {
+                    (404, "{}")
+                };
+                seen.lock().unwrap().push(request);
+                std::thread::sleep(behaviour.delay);
+                // The client may have given up already.
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    status,
+                    answer.len()
+                );
+            }
+        });
+        Self { url, requests }
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    fn commands(&self) -> Vec<serde_json::Value> {
+        self.requests()
+            .iter()
+            .filter(|request| request.line.starts_with("POST /api/v3/command "))
+            .map(|request| serde_json::from_str(&request.body).unwrap())
+            .collect()
+    }
+}
+
+/// A signed job over one MKV at `name`, with Radarr at `url` configured.
+fn reread_world(name: &str, url: &str, delete_original: bool) -> World {
+    let mut world = world(&[(name, mkv_movie, Copy)], delete_original);
+    configure_radarr(&mut world, url);
+    world
+}
+
+fn configure_radarr(world: &mut World, url: &str) {
+    configure(world, &[(AppKind::Radarr, url)]);
+}
+
+fn configure(world: &mut World, applications: &[(AppKind, &str)]) {
+    let key_file = world.path("servarr.key");
+    std::fs::write(&key_file, format!("{API_KEY}\n")).unwrap();
+    world.config.applications = applications
+        .iter()
+        .map(|(app, url)| {
+            Application::load(*app, Some(url), Some(&key_file))
+                .unwrap()
+                .expect("configured")
+        })
+        .collect();
+}
+
+/// Run the next item, which must succeed, and return its log.
+fn prepare_and_read_log(world: &World) -> String {
+    let (item, result) = world.run_next();
+    result.unwrap();
+    world.assert_checked(item);
+    let log: String = world
+        .conn
+        .raw()
+        .query_row(
+            "SELECT log_tail FROM job_items WHERE id=?1",
+            [item],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!log.contains(API_KEY), "the API key is in the log: {log}");
+    let events: i64 = world
+        .conn
+        .raw()
+        .query_row(
+            "SELECT count(*) FROM events WHERE instr(payload_json, ?1) > 0",
+            [API_KEY],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 0, "the API key is in an event");
+    log
+}
+
+#[test]
+fn a_preparation_that_renames_the_movie_makes_radarr_reread_exactly_that_movie() {
+    let radarr = FakeServarr::start(&["Other (1999)", "Film (2020)"]);
+    let world = reread_world("Film (2020)/Film.mkv", &radarr.url, true);
+    let log = prepare_and_read_log(&world);
+    assert!(world.path("Film (2020)/Film.mp4").is_file());
+    assert_eq!(
+        radarr.commands(),
+        [json!({"name": "RescanMovie", "movieId": 2})]
+    );
+    assert!(
+        radarr
+            .requests()
+            .iter()
+            .all(|request| request.api_key.as_deref() == Some(API_KEY))
+    );
+    assert!(
+        log.contains("Reread: Radarr was asked to reread the folder \"Film (2020)\""),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_kept_original_is_not_reread_and_the_log_says_why() {
+    let radarr = FakeServarr::start(&["Film (2020)"]);
+    let world = reread_world("Film (2020)/Film.mkv", &radarr.url, false);
+    let log = prepare_and_read_log(&world);
+    assert!(radarr.requests().is_empty());
+    assert!(log.contains("Not reread: the original stays"), "{log}");
+}
+
+#[test]
+fn an_unchanged_file_name_is_not_reread() {
+    let radarr = FakeServarr::start(&["Film (2020)"]);
+    let mut world = world(&[("Film (2020)/Film.mp4", only_remux, Copy)], true);
+    configure_radarr(&mut world, &radarr.url);
+    let log = prepare_and_read_log(&world);
+    assert!(radarr.requests().is_empty());
+    assert!(
+        log.contains("Not reread: the file name did not change"),
+        "{log}"
+    );
+}
+
+fn warning_after_prepare(name: &str, radarr: &FakeServarr) -> String {
+    let world = reread_world(name, &radarr.url, true);
+    let log = prepare_and_read_log(&world);
+    assert!(radarr.commands().is_empty(), "{:?}", radarr.commands());
+    log.lines()
+        .find(|line| line.contains("Warning: not reread"))
+        .unwrap_or_else(|| panic!("no warning: {log}"))
+        .to_owned()
+}
+
+#[test]
+fn an_unknown_or_ambiguous_folder_is_not_reread() {
+    let none = FakeServarr::start(&["Other (1999)"]);
+    let warning = warning_after_prepare("Film (2020)/Film.mkv", &none);
+    assert!(warning.contains("no entry"), "{warning}");
+
+    let two = FakeServarr::start(&["Film (2020)", "Film (2020)"]);
+    let warning = warning_after_prepare("Film (2020)/Film.mkv", &two);
+    assert!(warning.contains("2 entries"), "{warning}");
+
+    let loose = FakeServarr::start(&["Film (2020)"]);
+    let warning = warning_after_prepare("Film.mkv", &loose);
+    assert!(warning.contains("no folder of its own"), "{warning}");
+}
+
+#[test]
+fn the_folder_directly_under_the_library_is_matched() {
+    let radarr = FakeServarr::start(&["Show"]);
+    let world = reread_world("Show/Season 01/Episode.mkv", &radarr.url, true);
+    prepare_and_read_log(&world);
+    assert_eq!(radarr.commands().len(), 1);
+}
+
+#[test]
+fn a_refusing_radarr_is_tried_again_and_then_only_warned_about() {
+    let radarr = FakeServarr::behaving(
+        &["Film (2020)"],
+        Behaviour {
+            status: 401,
+            ..WORKING
+        },
+    );
+    let warning = warning_after_prepare("Film (2020)/Film.mkv", &radarr);
+    assert!(warning.contains("HTTP 401"), "{warning}");
+    assert_eq!(radarr.requests().len(), 3);
+}
+
+#[test]
+fn an_unreachable_radarr_leaves_the_item_succeeded() {
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let world = reread_world("Film (2020)/Film.mkv", &url, true);
+    let log = prepare_and_read_log(&world);
+    assert!(
+        log.contains("Warning: not reread: Radarr could not be reached"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_slow_radarr_does_not_cost_the_worker_its_lease() {
+    let radarr = FakeServarr::behaving(
+        &["Film (2020)"],
+        Behaviour {
+            delay: Duration::from_secs(3),
+            ..WORKING
+        },
+    );
+    let mut world = reread_world("Film (2020)/Film.mkv", &radarr.url, true);
+    world.config.lease_seconds = 4;
+    prepare_and_read_log(&world);
+    assert_eq!(radarr.commands().len(), 1);
+    let clock = SystemClock;
+    assert!(
+        MediaExecutorLease::new(world.ctx(&clock))
+            .heartbeat(Some(world.fence), 4)
+            .unwrap(),
+        "the lease ran out while Radarr answered"
+    );
+}
+
+#[test]
+fn a_prepared_episode_in_a_season_folder_makes_sonarr_reread_exactly_that_series() {
+    let sonarr = FakeServarr::sonarr(&["Other", "Show (2020)"]);
+    let mut world = world(
+        &[("Show (2020)/Season 01/Episode.mkv", mkv_movie, Copy)],
+        true,
+    );
+    configure(&mut world, &[(AppKind::Sonarr, &sonarr.url)]);
+    let log = prepare_and_read_log(&world);
+    assert_eq!(
+        sonarr.commands(),
+        [json!({"name": "RescanSeries", "seriesId": 2})]
+    );
+    assert!(
+        log.contains("Reread: Sonarr was asked to reread the folder \"Show (2020)\""),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_prepared_file_makes_whisparr_reread_exactly_that_entry() {
+    let whisparr = FakeServarr::whisparr(&["Other", "Scene (2020)"]);
+    let mut world = world(&[("Scene (2020)/Scene.mkv", mkv_movie, Copy)], true);
+    configure(&mut world, &[(AppKind::Whisparr, &whisparr.url)]);
+    let log = prepare_and_read_log(&world);
+    assert_eq!(
+        whisparr.commands(),
+        [json!({"name": "RescanMovie", "movieId": 2})]
+    );
+    assert!(
+        log.contains("Reread: Whisparr was asked to reread the folder \"Scene (2020)\""),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_folder_known_to_two_applications_is_ambiguous_and_asks_neither() {
+    let radarr = FakeServarr::start(&["Same (2020)"]);
+    let sonarr = FakeServarr::sonarr(&["Same (2020)"]);
+    let mut world = world(&[("Same (2020)/Same.mkv", mkv_movie, Copy)], true);
+    configure(
+        &mut world,
+        &[
+            (AppKind::Radarr, &radarr.url),
+            (AppKind::Sonarr, &sonarr.url),
+        ],
+    );
+    let log = prepare_and_read_log(&world);
+    assert!(radarr.commands().is_empty(), "{:?}", radarr.commands());
+    assert!(sonarr.commands().is_empty(), "{:?}", sonarr.commands());
+    assert!(
+        log.contains(
+            "Warning: not reread: 2 entries for the folder \"Same (2020)\" in Radarr, Sonarr"
+        ),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_preparation_queued_by_a_schedule_is_reread_too() {
+    let radarr = FakeServarr::start(&["Film (2020)"]);
+    let mut world = schedule_world_with(&[("Film (2020)/Film.mkv", mkv_movie)], Audio, true);
+    configure_radarr(&mut world, &radarr.url);
+    assert_eq!(world.run_schedule(), ["Film (2020)/Film.mkv"]);
+    prepare_and_read_log(&world);
+    assert_eq!(
+        radarr.commands(),
+        [json!({"name": "RescanMovie", "movieId": 1})]
+    );
+}
+
+#[test]
+fn a_retried_preparation_is_reread_once_it_succeeds() {
+    let radarr = FakeServarr::start(&["Film (2020)"]);
+    let mut world = reread_world("Film (2020)/Film.mkv", &radarr.url, true);
+    // A script, because `false` is a symlink on some systems and the executor rejects those.
+    let tools = tempfile::tempdir().unwrap();
+    let failing = tools.path().canonicalize().unwrap().join("failing");
+    atvprep_testkit::write_script(&failing, "#!/bin/sh\nexit 1\n");
+    let working = std::mem::replace(&mut world.config.executable, failing);
+    let (item, result) = world.run_next();
+    result.unwrap();
+    assert_eq!(world.ended(item).status, ItemStatus::Failed);
+    assert!(radarr.requests().is_empty(), "{:?}", radarr.requests());
+
+    world.config.executable = working;
+    let clock = SystemClock;
+    let ctx = world.ctx(&clock);
+    let retried = Jobs(ctx).retry(world.job, Some(1)).unwrap().id;
+    sign_items(ctx, retried, true, false, TargetProfile::default());
+    world.job = retried;
+    prepare_and_read_log(&world);
+    assert_eq!(
+        radarr.commands(),
+        [json!({"name": "RescanMovie", "movieId": 1})]
     );
 }

@@ -22,7 +22,7 @@ describe("FixPreview: what happens to the original", () => {
   });
 
   it("says the original is kept while the setting is off", () => {
-    expect(preview(false).getByRole("region", { name: "Prepare preview" })).toHaveTextContent("The original is kept.");
+    expect(preview(false).getByRole("region", { name: "Prepare preview" })).toHaveTextContent("The original is kept. The managing application keeps using the original.");
   });
 });
 

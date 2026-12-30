@@ -42,6 +42,14 @@ _Avoid_: Worker (gibt es in Rust nicht als eigenen Dienst)
 **Hook**:
 Die Binary `atvprep-hook`, die Sonarr oder Radarr beim Import als Custom Script aufrufen. Sie liegt am stabilen Pfad `/config/atvprep-hook` im jeweiligen Container.
 
+**Zurückgestellter Import**:
+Ein Import, bei dem das Video einen Re-Encode braucht: Der Hook ändert nichts und überlässt Sonarr, Radarr oder Whisparr das Übernehmen der unveränderten Datei in die Mediathek. Vorbereitet wird sie später im Manager (siehe ADR 0012).
+_Avoid_: Fehlgeschlagener Import, DeferMove (nur das Protokollwort)
+
+**Neu einlesen**:
+Die Aufforderung des Managers an Sonarr, Radarr oder Whisparr, die Dateien eines Films oder einer Serie neu zu erfassen, nachdem Vorbereiten den Dateinamen geändert hat.
+_Avoid_: Rescan, Refresh
+
 **Servarr-Image**:
 Das Container-Image aus `docker/Dockerfile` für Sonarr, Radarr oder Whisparr v3: gepinnte Basis plus FFmpeg, Bento4, mediainfo und mkvtoolnix, aber ohne atvprep. Der Hook liegt nicht im Image, sondern im `/config`-Volume.
 _Avoid_: Overlay-Image, Hook-Image

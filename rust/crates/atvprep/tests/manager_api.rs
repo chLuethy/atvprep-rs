@@ -273,3 +273,90 @@ fn manager_version_matches_the_multicall_entry_point() {
         format!("atvprep-manager {}", env!("CARGO_PKG_VERSION"))
     );
 }
+
+/// A mistake in the section of an application shows when the manager starts, before it touches its
+/// database (#185).
+#[test]
+fn a_half_configured_application_is_reported_at_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let executable = manager(temp.path());
+    let secret = temp.path().join("radarr.key");
+    std::fs::write(&secret, "radarr-key-0123456789abcdef\n").unwrap();
+    let empty = temp.path().join("empty.key");
+    std::fs::write(&empty, "\n").unwrap();
+    let url = "url = 'http://127.0.0.1:7878'";
+    let key = |path: &Path| format!("api_key_file = '{}'", path.display());
+    for (app, section, expected) in [
+        (
+            "radarr",
+            url.to_owned(),
+            "[radarr] has a url but no api_key_file",
+        ),
+        (
+            "radarr",
+            key(&secret),
+            "[radarr] has an api_key_file but no url",
+        ),
+        (
+            "radarr",
+            format!("{url}\n{}", key(&temp.path().join("missing.key"))),
+            "missing.key cannot be read",
+        ),
+        (
+            "radarr",
+            format!("{url}\n{}", key(&empty)),
+            "holds no API key",
+        ),
+        (
+            "radarr",
+            format!("url = 'radarr:7878'\n{}", key(&secret)),
+            "[radarr] url must be an http or https address",
+        ),
+        (
+            "sonarr",
+            url.to_owned(),
+            "[sonarr] has a url but no api_key_file",
+        ),
+        (
+            "whisparr",
+            key(&secret),
+            "[whisparr] has an api_key_file but no url",
+        ),
+    ] {
+        let config = config(temp.path());
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&config)
+            .unwrap();
+        writeln!(file, "[{app}]\n{section}").unwrap();
+        drop(file);
+        let child = Command::new(&executable)
+            .args(["api", "--config"])
+            .arg(&config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut server = Server(child);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = server.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "manager started with {section}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut error = String::new();
+        server
+            .0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut error)
+            .unwrap();
+        assert!(!status.success());
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("radarr-key-"), "{error}");
+        assert!(!temp.path().join("state.db").exists());
+    }
+}
