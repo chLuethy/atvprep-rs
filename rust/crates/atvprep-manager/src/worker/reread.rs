@@ -29,6 +29,9 @@ const PAUSE: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum App {
     Radarr,
+    Sonarr,
+    /// Version 3, a Radarr fork with the same calls (checked against v3.6.5-release.1886).
+    Whisparr,
 }
 
 impl App {
@@ -37,6 +40,8 @@ impl App {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Radarr => "Radarr",
+            Self::Sonarr => "Sonarr",
+            Self::Whisparr => "Whisparr",
         }
     }
 
@@ -45,20 +50,24 @@ impl App {
     pub const fn section(self) -> &'static str {
         match self {
             Self::Radarr => "radarr",
+            Self::Sonarr => "sonarr",
+            Self::Whisparr => "whisparr",
         }
     }
 
     /// Lists every entry with its `id` and the `path` of its folder.
     const fn list_path(self) -> &'static str {
         match self {
-            Self::Radarr => "api/v3/movie",
+            Self::Radarr | Self::Whisparr => "api/v3/movie",
+            Self::Sonarr => "api/v3/series",
         }
     }
 
     /// The command that rescans the files of one entry.
     fn command(self, id: i64) -> Value {
         match self {
-            Self::Radarr => json!({"name": "RescanMovie", "movieId": id}),
+            Self::Radarr | Self::Whisparr => json!({"name": "RescanMovie", "movieId": id}),
+            Self::Sonarr => json!({"name": "RescanSeries", "seriesId": id}),
         }
     }
 }

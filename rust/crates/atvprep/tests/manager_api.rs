@@ -286,17 +286,41 @@ fn a_half_configured_application_is_reported_at_start() {
     std::fs::write(&empty, "\n").unwrap();
     let url = "url = 'http://127.0.0.1:7878'";
     let key = |path: &Path| format!("api_key_file = '{}'", path.display());
-    for (section, expected) in [
-        (url.to_owned(), "[radarr] has a url but no api_key_file"),
-        (key(&secret), "[radarr] has an api_key_file but no url"),
+    for (app, section, expected) in [
         (
+            "radarr",
+            url.to_owned(),
+            "[radarr] has a url but no api_key_file",
+        ),
+        (
+            "radarr",
+            key(&secret),
+            "[radarr] has an api_key_file but no url",
+        ),
+        (
+            "radarr",
             format!("{url}\n{}", key(&temp.path().join("missing.key"))),
             "missing.key cannot be read",
         ),
-        (format!("{url}\n{}", key(&empty)), "holds no API key"),
         (
+            "radarr",
+            format!("{url}\n{}", key(&empty)),
+            "holds no API key",
+        ),
+        (
+            "radarr",
             format!("url = 'radarr:7878'\n{}", key(&secret)),
             "[radarr] url must be an http or https address",
+        ),
+        (
+            "sonarr",
+            url.to_owned(),
+            "[sonarr] has a url but no api_key_file",
+        ),
+        (
+            "whisparr",
+            key(&secret),
+            "[whisparr] has an api_key_file but no url",
         ),
     ] {
         let config = config(temp.path());
@@ -304,7 +328,7 @@ fn a_half_configured_application_is_reported_at_start() {
             .append(true)
             .open(&config)
             .unwrap();
-        writeln!(file, "[radarr]\n{section}").unwrap();
+        writeln!(file, "[{app}]\n{section}").unwrap();
         drop(file);
         let child = Command::new(&executable)
             .args(["api", "--config"])
