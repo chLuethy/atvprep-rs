@@ -167,6 +167,7 @@ dependencies = [
  "chrono-tz",
  "hmac",
  "regex",
+ "reqwest",
  "rusqlite",
  "rustix",
  "serde",

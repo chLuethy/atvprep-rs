@@ -437,6 +437,7 @@ fn worker_executes_a_claimed_verification_and_releases_its_permit() {
         shutdown: None,
         approvals: None,
         session_idle_seconds: 3600,
+        applications: Vec::new(),
     };
     let result = execute_claimed(ctx, item.id, "worker", fence, &config).unwrap();
     assert!(

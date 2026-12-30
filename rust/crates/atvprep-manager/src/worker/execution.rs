@@ -35,6 +35,8 @@ pub struct ExecutionConfig {
     pub shutdown: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub approvals: Option<std::sync::Arc<crate::approval::ApprovalVerifier>>,
     pub session_idle_seconds: i64,
+    /// Who is told to reread after a preparation that changed a file name; empty, nobody is.
+    pub applications: Vec<super::reread::Application>,
 }
 
 fn authority(ctx: Ctx<'_>, item: i64, owner: &str, fence: i64) -> Result<bool> {
@@ -345,6 +347,7 @@ pub fn execute_claimed(
                 "worker lost its completion authority".to_owned(),
             ));
         }
+        let refused = outcome.refusal.is_some();
         if let Some(refusal) = outcome.refusal {
             ctx.conn.execute(
                 "UPDATE job_items SET error_detail=?1 WHERE id=?2",
@@ -352,10 +355,17 @@ pub fn execute_claimed(
             )?;
         }
         super::recovery::Recovery(ctx).reconcile_idle_jobs()?;
-        Ok(outcome.process)
+        let prepared = changing && outcome.terminal == ItemStatus::Succeeded && !refused;
+        Ok((outcome.process, prepared))
     })();
     match result {
-        Ok(process) => {
+        Ok((process, prepared)) => {
+            // The item has ended: rereading says something in its log and changes nothing else.
+            if prepared && !config.applications.is_empty() {
+                let line = reread_after_prepare(ctx, config, fence, &relative, &process);
+                // The file is done; a log that cannot be written does not undo that.
+                let _ = settle(|| output.note_after_end(&line));
+            }
             gate.release_permit(&permit)?;
             Ok(process)
         }
@@ -391,6 +401,28 @@ pub fn execute_claimed(
             Err(error)
         }
     }
+}
+
+/// Tell the configured applications about the prepared file, keeping the executor lease while they
+/// answer, so that the worker goes on with its next item.
+fn reread_after_prepare(
+    ctx: Ctx<'_>,
+    config: &ExecutionConfig,
+    fence: i64,
+    relative: &str,
+    process: &ProcessResult,
+) -> String {
+    let stop = config.shutdown.clone().unwrap_or_default();
+    super::reread::after_prepare(
+        &config.applications,
+        relative,
+        source_removed(process),
+        &stop,
+        || {
+            // A missed beat is made up by the next one, a second later.
+            let _ = MediaExecutorLease::new(ctx).heartbeat(Some(fence), config.lease_seconds);
+        },
+    )
 }
 
 /// What the execution shell does for an action between its phases: the lease heartbeat and

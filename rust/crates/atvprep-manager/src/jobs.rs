@@ -614,6 +614,25 @@ impl Jobs<'_> {
         )? == 1)
     }
 
+    /// Add to the log of an item that succeeded, for the worker that ran it. `false` for any
+    /// other item.
+    ///
+    /// # Errors
+    ///
+    /// SQLite fails.
+    pub fn set_ended_item_log_tail(
+        &self,
+        item_id: i64,
+        fencing_token: i64,
+        tail: &str,
+    ) -> Result<bool> {
+        Ok(self.0.conn.execute(
+            "UPDATE job_items SET log_tail=?3
+             WHERE id=?1 AND executor_fencing_token=?2 AND status='succeeded'",
+            rusqlite::params![item_id, fencing_token, tail],
+        )? == 1)
+    }
+
     /// Record how far a running item has come. Only its owner may, and never backwards.
     ///
     /// # Errors

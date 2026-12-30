@@ -25,3 +25,8 @@ max_probe_workers = 2
 command = ["atvprep"]
 fix_extra_args = []
 convert_extra_args = []
+
+# Optional: tell Radarr to reread a movie after Prepare changed its file name.
+# [radarr]
+# url = "http://127.0.0.1:7878"
+# api_key_file = "/etc/atvprep-manager/radarr.key"
