@@ -137,6 +137,12 @@ atvprep deploy servarr --application sonarr --manifest release.json --signature 
 
 Bestehende Installationen bleiben während der Erprobung erhalten. Bei einem separaten Rust-Container kann alternativ der mitgelieferte Hook `/usr/local/bin/atvprep-hook` mit einem Image-Update gewechselt werden. Ein Hook-Aufruf ohne Medienargumente endet erwartungsgemäß mit Exitcode 2; `--version` liefert die Release-Version.
 
+### Zurückgestellter Import
+
+Der Hook kodiert beim Import höchstens Audio, nie Video. Braucht eine Datei einen Video-Re-Encode, ändert er nichts, schreibt `[MoveStatus] DeferMove` ohne `[MediaFile]`-Zeile auf stdout und endet mit Exitcode 0 (ADR 0012). Sonarr, Radarr oder Whisparr übernehmen die unveränderte Datei dann selbst, mit der gewohnten Benennung und Übertragungsart. Im Log der Anwendung steht, dass die Datei unverändert importiert wird. Danach bereitet man sie im Manager vor: Nach dem nächsten Scan erscheint sie unter „Kodierbedarf Video“, und „Audio und Video kodieren“ macht sie abspielbereit. Bis dahin führt die Anwendung sie als vorhanden, obwohl sie noch nicht abspielbereit ist.
+
+Alle anderen Fehlschläge brechen den Import ab: Exitcode 3 (Analyse), 4 (sonstiger Fehler, auch wenn die Antwort an die Anwendung nicht geschrieben werden kann), 5 (FFmpeg), 6 (Blocker in der Ausgabe); 2 bei falschem Aufruf.
+
 ### Servarr-Images (`docker/`)
 
 **Reihenfolge beim Update:** Zuerst das Servarr-Image mit MP4Box bauen und einsetzen, dann (oder im selben Schritt) den Hook per `deploy servarr` aktualisieren. Ein neuer Hook in einem Image ohne MP4Box warnt nur und liefert die Datei mit ffmpegs kurzen Chunks aus; der manuelle Vorbereiten-Auftrag im Manager scheitert dort mit dem Fehler `mp4box` (ADR 0010).
