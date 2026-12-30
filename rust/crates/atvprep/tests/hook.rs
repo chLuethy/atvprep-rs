@@ -170,30 +170,76 @@ fn ffmpeg_failures_map_to_their_exit_codes() {
     );
 }
 
+const DEFERRED: &str = "the video needs a re-encode; importing the file unchanged. Prepare it in the manager with \"Audio und Video kodieren\".";
+
 #[test]
-fn reencode_needed_is_not_success() {
+fn a_needed_video_encode_defers_the_import() {
     let (dir, src) = staged("high10.mp4", "Film.mp4");
     let before = std::fs::read(&src).unwrap();
-    let run = hook(&[&src, &dir.path().join("Film.mp4")], None);
-    assert_eq!((run.code, run.stdout.as_str()), (6, ""), "{}", run.stderr);
-    assert!(run.stderr.contains(
-        "Film.mp4: the video needs a re-encode; the file was left unchanged. Re-encode it from the manager."
-    ));
+    let dest = dir.path().join("lib").join("Film.mp4");
+    let run = hook(&[&src, &dest], None);
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (0, "[MoveStatus] DeferMove\n"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains(&format!("Film.mp4: {DEFERRED}")),
+        "{}",
+        run.stderr
+    );
     assert_eq!(std::fs::read(&src).unwrap(), before);
+    assert!(!dir.path().join("lib").exists(), "{}", run.stderr);
 }
 
 #[test]
-fn a_video_encode_in_another_container_is_refused_too() {
+fn a_video_encode_in_another_container_defers_the_import_too() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("Film.mkv");
     atvprep_testkit::remux(&source("high10.mp4"), &src);
     let before = std::fs::read(&src).unwrap();
     let dest = dir.path().join("lib").join("Film.mkv");
     let run = hook(&[&src, &dest], None);
-    assert_eq!((run.code, run.stdout.as_str()), (6, ""), "{}", run.stderr);
-    assert!(run.stderr.contains("Re-encode it from the manager."));
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (0, "[MoveStatus] DeferMove\n"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains(DEFERRED), "{}", run.stderr);
     assert_eq!(std::fs::read(&src).unwrap(), before);
     assert!(!dir.path().join("lib").exists(), "{}", run.stderr);
+}
+
+/// A stdout whose reader is gone.
+struct ClosedPipe;
+
+impl std::io::Write for ClosedPipe {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[test]
+fn an_answer_that_cannot_be_written_is_not_success() {
+    // Deferred import and finished import alike.
+    for name in ["high10.mp4", "clean_chunks.mp4"] {
+        let (_dir, src) = staged(name, "Film.mp4");
+        let args = [OsString::from(&src), OsString::from(&src)];
+        let err = SharedBuffer::default();
+        let code = hook_main::run(
+            &args,
+            &Environment::from_process(),
+            &mut ClosedPipe,
+            Box::new(err.clone()),
+        );
+        assert_eq!(code, 4, "{name}: {}", err.contents());
+    }
 }
 
 #[test]
