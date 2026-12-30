@@ -12,6 +12,7 @@ mod prepare_log;
 pub mod process;
 pub mod recovery;
 pub(crate) mod report_log;
+pub mod reread;
 pub mod runtime;
 pub mod scan_service;
 pub mod scanner;

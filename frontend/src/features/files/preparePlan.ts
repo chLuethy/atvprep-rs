@@ -49,7 +49,7 @@ export function prepareConfirm(file: { suffix: string; encode_need?: EncodeNeed 
 /** What Prepare does with another container: the new MP4 beside it, and whether the old file goes. */
 function containerLine(suffix: string, deleteOriginal: boolean | null): string {
   if (deleteOriginal === true) return t("Prepare writes an MP4 next to this {suffix} file. The original is removed once the new MP4 passes verification.", { suffix });
-  if (deleteOriginal === false) return t("Prepare writes an MP4 next to this {suffix} file. The original is kept.", { suffix });
+  if (deleteOriginal === false) return t("Prepare writes an MP4 next to this {suffix} file. The original is kept. An application such as Radarr keeps using it instead of the MP4.", { suffix });
   return t("Prepare writes an MP4 next to this {suffix} file. Whether the original is removed depends on the setting “Delete original”, which cannot be read right now.", { suffix });
 }
 

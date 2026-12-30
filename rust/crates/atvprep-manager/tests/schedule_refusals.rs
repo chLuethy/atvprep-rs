@@ -27,6 +27,7 @@ fn config() -> ExecutionConfig {
         shutdown: None,
         approvals: ApprovalVerifier::new(b"secret").map(std::sync::Arc::new),
         session_idle_seconds: 3600,
+        applications: Vec::new(),
     }
 }
 

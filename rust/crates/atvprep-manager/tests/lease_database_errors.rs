@@ -137,6 +137,7 @@ impl Library {
             shutdown: None,
             approvals: None,
             session_idle_seconds: 3600,
+            applications: Vec::new(),
         };
         let started = self.root.join("started");
         let db = self.db.clone();

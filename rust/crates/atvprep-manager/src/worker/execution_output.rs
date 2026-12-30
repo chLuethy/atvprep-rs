@@ -113,6 +113,32 @@ impl<'a> ClaimedOutput<'a> {
         Ok(())
     }
 
+    /// Add a step line to the log of an item that has already succeeded, with the usual hint for
+    /// the interface. Only the worker that ran the item writes it.
+    pub fn note_after_end(&mut self, line: &str) -> Result<()> {
+        self.log.step(self.ctx.clock, line);
+        let tx = rusqlite::Transaction::new_unchecked(
+            self.ctx.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let ctx = Ctx {
+            conn: &tx,
+            clock: self.ctx.clock,
+        };
+        if Jobs(ctx).set_ended_item_log_tail(self.item, self.fence, &self.log.text())? {
+            Events(ctx).append(
+                self.job,
+                "job.log",
+                "job_item",
+                self.item,
+                &serde_json::json!({"item_id":self.item}),
+                Some(self.item),
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn flush(&mut self, wait: bool) -> Result<()> {
         let nonblocking = if wait {
             None

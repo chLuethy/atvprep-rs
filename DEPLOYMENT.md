@@ -108,6 +108,23 @@ Dieser Prozess startet API, Scanner, Executor und Wartung gemeinsam. Ein separat
 meldet den laufenden HTTP-Dienst; `/api/health/ready` prüft SPA, Worker, Datenbank und offenes Gate.
 Während Wartung liefert Readiness absichtlich 503. `/api/v1/version` nennt die ausgelieferte Version.
 
+### Neu einlesen (optional)
+
+Ändert Vorbereiten den Dateinamen (`.mkv` wird zu `.mp4` und das Original wird gelöscht), kann der Manager Radarr auffordern, genau diesen Film neu einzulesen (ADR 0012). Dafür in die `config.toml` eintragen:
+
+```toml
+[radarr]
+url = "http://127.0.0.1:7878"
+api_key_file = "/srv/atvprep-rust/radarr-api-key"
+```
+
+- `url` ist die Adresse der Anwendung, bei Bedarf mit ihrer URL-Basis (`http://host:7878/radarr`). `http` ist für das lokale Netz zulässig; Zugangsdaten in der URL sind es nicht.
+- `api_key_file` enthält nur den API-Key (Radarr: *Settings → General → Security*). Die Datei gehört dem Dienstkonto, Modus `0600`. Der Key steht weder in der Datenbank noch in Protokollen.
+- Beide Angaben gehören zusammen. Fehlt eine, ist die Datei unlesbar oder leer oder die URL ungültig, startet der Manager nicht und nennt den Grund. Änderungen wirken nach einem Neustart.
+- Ohne Abschnitt liest der Manager nichts neu ein.
+
+Zugeordnet wird über den Ordnernamen: Der Ordner direkt unter der Mediathek muss so heissen wie der Ordner genau eines Films in Radarr. Pfade zwischen Host und Container werden nicht abgebildet. Ob neu eingelesen wurde oder warum nicht (Original behalten, Name unverändert, kein oder mehrdeutiger Treffer, Anwendung nicht erreichbar oder ablehnend), steht am Ende des Item-Protokolls. Ein Fehlschlag ändert nichts am Erfolg des Items; die Anwendung findet die Datei spätestens bei ihrem eigenen Refresh.
+
 ## Servarr-Hook
 
 Die Rust-Integration verwendet einen direkt installierten signierten Hook statt eines Python-venv-Runtime-Markers. Auf dem Zielsystem beziehungsweise im Zielcontainer ausführen:

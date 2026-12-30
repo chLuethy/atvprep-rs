@@ -598,7 +598,7 @@ describe("LibraryPage: a mixed selection with a re-encode", () => {
 
     await fireEvent.click(view.getByRole("button", { name: /preview and prepare/i }));
     const preview = view.getByRole("region", { name: "Prepare preview" });
-    expect(preview).toHaveTextContent("The original is kept.");
+    expect(preview).toHaveTextContent("The original is kept. An application such as Radarr keeps using it instead of the MP4.");
     expect(preview).toHaveTextContent("1 of 2 files need a re-encode");
     await fireEvent.click(within(preview).getByRole("button", { name: "Prepare 2 files" }));
 
