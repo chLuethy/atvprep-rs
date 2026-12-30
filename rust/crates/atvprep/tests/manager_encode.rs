@@ -1781,7 +1781,11 @@ fn a_preparation_queued_by_a_schedule_is_reread_too() {
 fn a_retried_preparation_is_reread_once_it_succeeds() {
     let radarr = FakeServarr::start(&["Film (2020)"]);
     let mut world = reread_world("Film (2020)/Film.mkv", &radarr.url, true);
-    let working = std::mem::replace(&mut world.config.executable, on_path("false"));
+    // A script, because `false` is a symlink on some systems and the executor rejects those.
+    let tools = tempfile::tempdir().unwrap();
+    let failing = tools.path().canonicalize().unwrap().join("failing");
+    atvprep_testkit::write_script(&failing, "#!/bin/sh\nexit 1\n");
+    let working = std::mem::replace(&mut world.config.executable, failing);
     let (item, result) = world.run_next();
     result.unwrap();
     assert_eq!(world.ended(item).status, ItemStatus::Failed);
