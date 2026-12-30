@@ -110,20 +110,30 @@ Während Wartung liefert Readiness absichtlich 503. `/api/v1/version` nennt die 
 
 ### Neu einlesen (optional)
 
-Ändert Vorbereiten den Dateinamen (`.mkv` wird zu `.mp4` und das Original wird gelöscht), kann der Manager Radarr auffordern, genau diesen Film neu einzulesen (ADR 0012). Dafür in die `config.toml` eintragen:
+Ändert Vorbereiten den Dateinamen (`.mkv` wird zu `.mp4` und das Original wird gelöscht), kann der Manager Radarr, Sonarr oder Whisparr v3 auffordern, genau diesen Film oder diese Serie neu einzulesen (ADR 0012). Dafür in die `config.toml` je verwendeter Anwendung einen Abschnitt eintragen:
 
 ```toml
 [radarr]
 url = "http://127.0.0.1:7878"
 api_key_file = "/srv/atvprep-rust/radarr-api-key"
+
+[sonarr]
+url = "http://127.0.0.1:8989"
+api_key_file = "/srv/atvprep-rust/sonarr-api-key"
+
+[whisparr]
+url = "http://127.0.0.1:6969"
+api_key_file = "/srv/atvprep-rust/whisparr-api-key"
 ```
 
 - `url` ist die Adresse der Anwendung, bei Bedarf mit ihrer URL-Basis (`http://host:7878/radarr`). `http` ist für das lokale Netz zulässig; Zugangsdaten in der URL sind es nicht.
-- `api_key_file` enthält nur den API-Key (Radarr: *Settings → General → Security*). Die Datei gehört dem Dienstkonto, Modus `0600`. Der Key steht weder in der Datenbank noch in Protokollen.
+- `api_key_file` enthält nur den API-Key (in jeder Anwendung unter *Settings → General → Security*). Die Datei gehört dem Dienstkonto, Modus `0600`. Der Key steht weder in der Datenbank noch in Protokollen.
 - Beide Angaben gehören zusammen. Fehlt eine, ist die Datei unlesbar oder leer oder die URL ungültig, startet der Manager nicht und nennt den Grund. Änderungen wirken nach einem Neustart.
-- Ohne Abschnitt liest der Manager nichts neu ein.
+- Die Abschnitte sind unabhängig voneinander; ohne Abschnitt wird die jeweilige Anwendung nicht angesprochen.
 
-Zugeordnet wird über den Ordnernamen: Der Ordner direkt unter der Mediathek muss so heissen wie der Ordner genau eines Films in Radarr. Pfade zwischen Host und Container werden nicht abgebildet. Ob neu eingelesen wurde oder warum nicht (Original behalten, Name unverändert, kein oder mehrdeutiger Treffer, Anwendung nicht erreichbar oder ablehnend), steht am Ende des Item-Protokolls. Ein Fehlschlag ändert nichts am Erfolg des Items; die Anwendung findet die Datei spätestens bei ihrem eigenen Refresh.
+Zugeordnet wird über den Ordnernamen: Der Ordner direkt unter der Mediathek muss so heissen wie der Ordner genau eines Films oder einer Serie in allen eingetragenen Anwendungen zusammen; bei Serien ist das der Serienordner, nicht der Staffelordner. Kennen zwei Anwendungen (oder eine zweimal) denselben Ordnernamen, ist der Treffer mehrdeutig und niemand wird aufgefordert. Ist eine eingetragene Anwendung nicht erreichbar, wird ebenfalls nichts neu eingelesen, weil die Eindeutigkeit dann nicht feststeht. Pfade zwischen Host und Container werden nicht abgebildet. Ob neu eingelesen wurde oder warum nicht (Original behalten, Name unverändert, kein oder mehrdeutiger Treffer, Anwendung nicht erreichbar oder ablehnend), steht am Ende des Item-Protokolls. Ein Fehlschlag ändert nichts am Erfolg des Items; die Anwendung findet die Datei spätestens bei ihrem eigenen Refresh.
+
+Whisparr v3 legt in der Voreinstellung verschachtelte Ordner an (`scenes/<Network>/<Studio>/<Szene>`, `movies/<Network>/<Studio>/<Film>`). Zugeordnet wird nur, wenn der Ordner des Eintrags direkt unter der Mediathek liegt, die Mediathek im Manager also den Studio-Ordner bezeichnet oder das Ordnerformat in Whisparr flach ist. Sonst steht „no entry for the folder“ im Item-Protokoll.
 
 ## Servarr-Hook
 

@@ -283,7 +283,11 @@ fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), St
 /// The applications of the configuration file, so that a mistake shows at start and not after
 /// hours of encoding.
 fn applications(config: &ManagerConfig) -> Result<Vec<Application>, String> {
-    let sections = [(App::Radarr, &config.radarr)];
+    let sections = [
+        (App::Radarr, &config.radarr),
+        (App::Sonarr, &config.sonarr),
+        (App::Whisparr, &config.whisparr),
+    ];
     let mut applications = Vec::new();
     for (app, section) in sections {
         applications.extend(Application::load(

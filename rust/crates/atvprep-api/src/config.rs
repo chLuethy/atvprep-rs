@@ -40,6 +40,8 @@ pub struct ManagerConfig {
     pub approval_secret: Option<String>,
     pub config_source: String,
     pub radarr: ApplicationConfig,
+    pub sonarr: ApplicationConfig,
+    pub whisparr: ApplicationConfig,
 }
 
 /// Where an application is told to reread, as written in its section of the configuration file.
@@ -84,6 +86,8 @@ impl Default for ManagerConfig {
             approval_secret: None,
             config_source: "default".to_owned(),
             radarr: ApplicationConfig::default(),
+            sonarr: ApplicationConfig::default(),
+            whisparr: ApplicationConfig::default(),
         }
     }
 }
@@ -144,6 +148,10 @@ struct FileConfig {
     auth: Auth,
     #[serde(default)]
     radarr: ApplicationConfig,
+    #[serde(default)]
+    sonarr: ApplicationConfig,
+    #[serde(default)]
+    whisparr: ApplicationConfig,
 }
 #[derive(Debug, Default, Deserialize)]
 struct Server {
@@ -345,6 +353,8 @@ pub fn load_config(path: Option<&Path>) -> Result<ManagerConfig, ConfigError> {
     cfg.api_secret = input.auth.api_secret;
     cfg.approval_secret = input.auth.approval_secret;
     cfg.radarr = input.radarr;
+    cfg.sonarr = input.sonarr;
+    cfg.whisparr = input.whisparr;
     Ok(cfg)
 }
 
