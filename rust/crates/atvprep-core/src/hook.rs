@@ -121,7 +121,7 @@ pub fn run_hook(args: &[OsString], ctx: &mut RunContext, stdout: &mut dyn Write)
         // A video encode needs the user's decision. The application imports the unchanged file
         // itself, so it can be prepared in the manager afterwards (ADR 0012).
         ctx.console.print(&format!(
-            "{}: the video needs a re-encode; importing the file unchanged. Prepare it in the manager with \"Audio und Video kodieren\".",
+            "{}: the video needs a re-encode; importing the file unchanged. Prepare it in the manager with \"Encode audio and video\".",
             name_of(&source)
         ));
         return answer(stdout, "[MoveStatus] DeferMove");

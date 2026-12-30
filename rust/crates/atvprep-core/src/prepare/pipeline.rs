@@ -35,11 +35,10 @@ use crate::phase_timing::phase;
 use crate::pipeline_postfix::{RunContext, finalize_output};
 use crate::planner::{PlanOptions, RateChange, build_plan, only_chunk_reasons, rate_changes};
 use crate::postfix::bring_into_compliance;
+use crate::prepare::paths::is_mp4_like;
 use crate::probe_helpers::{ProbeContext, is_atmos_audio, subtitle_infos};
 use crate::stages::{Stage, Variant};
 use crate::verify::{VerifyReport, verify_file};
-
-const MP4_LIKE: [&str; 3] = ["mp4", "m4v", "mov"];
 
 /// What Python lets propagate out of `prepare_file`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,11 +125,6 @@ propagate!(
     crate::mp4::Mp4Error,
     crate::postfix::PostfixError
 );
-
-fn is_mp4_like(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| MP4_LIKE.iter().any(|m| e.eq_ignore_ascii_case(m)))
-}
 
 fn name_of(path: &Path) -> String {
     path.file_name()

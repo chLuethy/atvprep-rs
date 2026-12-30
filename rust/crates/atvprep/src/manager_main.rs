@@ -9,7 +9,7 @@ use atvprep_manager::{
     library::LibraryRoots,
     repo::Ctx,
     schema,
-    worker::reread::{App, Application},
+    worker::reread::{AppKind, Application},
 };
 use clap::{Arg, Command, error::ErrorKind};
 use rusqlite::{Connection, OpenFlags};
@@ -284,9 +284,9 @@ fn start(config_path: Option<&Path>, web_dist: Option<PathBuf>) -> Result<(), St
 /// hours of encoding.
 fn applications(config: &ManagerConfig) -> Result<Vec<Application>, String> {
     let sections = [
-        (App::Radarr, &config.radarr),
-        (App::Sonarr, &config.sonarr),
-        (App::Whisparr, &config.whisparr),
+        (AppKind::Radarr, &config.radarr),
+        (AppKind::Sonarr, &config.sonarr),
+        (AppKind::Whisparr, &config.whisparr),
     ];
     let mut applications = Vec::new();
     for (app, section) in sections {

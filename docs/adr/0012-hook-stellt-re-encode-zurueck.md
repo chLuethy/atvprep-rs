@@ -8,6 +8,7 @@ Deshalb antwortet der Hook in genau diesem Fall mit `[MoveStatus] DeferMove` und
 
 - URL und API-Key-Datei je Anwendung stehen in der `config.toml`, nicht in der Datenbank. Ohne Eintrag liest der Manager nichts neu ein.
 - Zugeordnet wird über den Ordnernamen, nicht über eine Abbildung von Host- auf Containerpfade. Ist der Treffer nicht eindeutig, unterbleibt das Neu-Einlesen mit einer Warnung.
+- Ist eine konfigurierte Anwendung nicht erreichbar, wird gar nichts neu eingelesen, auch nicht in den erreichbaren: Die Eindeutigkeit steht dann nicht fest.
 - Scheitert der Aufruf auch nach Wiederholungen, bleibt das Item erfolgreich und bekommt eine Warnung im Protokoll. Die Anwendung findet die Datei spätestens bei ihrem eigenen Refresh.
 - „Original löschen“ gilt unverändert. Bleibt das Original liegen, verwendet die Anwendung weiter dieses.
 

@@ -43,7 +43,7 @@ _Avoid_: Worker (gibt es in Rust nicht als eigenen Dienst)
 Die Binary `atvprep-hook`, die Sonarr oder Radarr beim Import als Custom Script aufrufen. Sie liegt am stabilen Pfad `/config/atvprep-hook` im jeweiligen Container.
 
 **Zurückgestellter Import**:
-Ein Import, bei dem das Video einen Re-Encode braucht: Der Hook ändert nichts und überlässt Sonarr oder Radarr das Übernehmen der unveränderten Datei in die Mediathek. Vorbereitet wird sie später im Manager (siehe ADR 0012).
+Ein Import, bei dem das Video einen Re-Encode braucht: Der Hook ändert nichts und überlässt Sonarr, Radarr oder Whisparr das Übernehmen der unveränderten Datei in die Mediathek. Vorbereitet wird sie später im Manager (siehe ADR 0012).
 _Avoid_: Fehlgeschlagener Import, DeferMove (nur das Protokollwort)
 
 **Neu einlesen**:

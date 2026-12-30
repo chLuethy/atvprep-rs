@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use atvprep_core::encode::EncodeAllowance::{self, All, Audio, Copy};
 use atvprep_core::encode::EncodeNeed;
-use atvprep_manager::worker::reread::{App, Application};
+use atvprep_manager::worker::reread::{AppKind, Application};
 use atvprep_manager::{
     Error,
     approval::{ApprovalItem, ApprovalVerifier, PREPARE_POLICY, ScheduleParams},
@@ -1459,12 +1459,12 @@ impl FakeServarr {
     fn listing(list: &'static str, folders: &[&str], behaviour: Behaviour) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let movies: Vec<serde_json::Value> = folders
+        let entries: Vec<serde_json::Value> = folders
             .iter()
             .zip(1..)
             .map(|(folder, id)| json!({"id": id, "path": format!("/movies/{folder}")}))
             .collect();
-        let movies = serde_json::Value::Array(movies).to_string();
+        let entries = serde_json::Value::Array(entries).to_string();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
         std::thread::spawn(move || {
@@ -1495,7 +1495,7 @@ impl FakeServarr {
                 reader.read_exact(&mut body).unwrap();
                 request.body = String::from_utf8(body).unwrap();
                 let (status, answer) = if request.line.starts_with(list) {
-                    (behaviour.status, movies.as_str())
+                    (behaviour.status, entries.as_str())
                 } else if request.line.starts_with("POST ") {
                     (behaviour.status, "{}")
                 } else {
@@ -1536,10 +1536,10 @@ fn reread_world(name: &str, url: &str, delete_original: bool) -> World {
 }
 
 fn configure_radarr(world: &mut World, url: &str) {
-    configure(world, &[(App::Radarr, url)]);
+    configure(world, &[(AppKind::Radarr, url)]);
 }
 
-fn configure(world: &mut World, applications: &[(App, &str)]) {
+fn configure(world: &mut World, applications: &[(AppKind, &str)]) {
     let key_file = world.path("servarr.key");
     std::fs::write(&key_file, format!("{API_KEY}\n")).unwrap();
     world.config.applications = applications
@@ -1713,7 +1713,7 @@ fn a_prepared_episode_in_a_season_folder_makes_sonarr_reread_exactly_that_series
         &[("Show (2020)/Season 01/Episode.mkv", mkv_movie, Copy)],
         true,
     );
-    configure(&mut world, &[(App::Sonarr, &sonarr.url)]);
+    configure(&mut world, &[(AppKind::Sonarr, &sonarr.url)]);
     let log = prepare_and_read_log(&world);
     assert_eq!(
         sonarr.commands(),
@@ -1729,7 +1729,7 @@ fn a_prepared_episode_in_a_season_folder_makes_sonarr_reread_exactly_that_series
 fn a_prepared_file_makes_whisparr_reread_exactly_that_entry() {
     let whisparr = FakeServarr::whisparr(&["Other", "Scene (2020)"]);
     let mut world = world(&[("Scene (2020)/Scene.mkv", mkv_movie, Copy)], true);
-    configure(&mut world, &[(App::Whisparr, &whisparr.url)]);
+    configure(&mut world, &[(AppKind::Whisparr, &whisparr.url)]);
     let log = prepare_and_read_log(&world);
     assert_eq!(
         whisparr.commands(),
@@ -1748,7 +1748,10 @@ fn a_folder_known_to_two_applications_is_ambiguous_and_asks_neither() {
     let mut world = world(&[("Same (2020)/Same.mkv", mkv_movie, Copy)], true);
     configure(
         &mut world,
-        &[(App::Radarr, &radarr.url), (App::Sonarr, &sonarr.url)],
+        &[
+            (AppKind::Radarr, &radarr.url),
+            (AppKind::Sonarr, &sonarr.url),
+        ],
     );
     let log = prepare_and_read_log(&world);
     assert!(radarr.commands().is_empty(), "{:?}", radarr.commands());

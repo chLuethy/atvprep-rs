@@ -364,7 +364,9 @@ pub fn execute_claimed(
             if prepared && !config.applications.is_empty() {
                 let line = reread_after_prepare(ctx, config, fence, &relative, &process);
                 // The file is done; a log that cannot be written does not undo that.
-                let _ = settle(|| output.note_after_end(&line));
+                if let Err(error) = settle(|| output.note_after_end(&line)) {
+                    eprintln!("manager: cannot write the reread result to the item log: {error}");
+                }
             }
             gate.release_permit(&permit)?;
             Ok(process)

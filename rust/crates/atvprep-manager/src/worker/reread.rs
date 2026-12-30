@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use atvprep_core::prepare::paths::is_mp4_like;
 use reqwest::{
     Url,
     blocking::{Client, RequestBuilder, Response},
@@ -27,14 +28,14 @@ const PAUSE: Duration = Duration::from_secs(2);
 
 /// An application that can be told to reread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum App {
+pub enum AppKind {
     Radarr,
     Sonarr,
     /// Version 3, a Radarr fork with the same calls (checked against v3.6.5-release.1886).
     Whisparr,
 }
 
-impl App {
+impl AppKind {
     /// The name in log lines.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -63,7 +64,7 @@ impl App {
         }
     }
 
-    /// The command that rescans the files of one entry.
+    /// The command that rereads the files of one entry.
     fn command(self, id: i64) -> Value {
         match self {
             Self::Radarr | Self::Whisparr => json!({"name": "RescanMovie", "movieId": id}),
@@ -75,7 +76,7 @@ impl App {
 /// A configured application: where it is, and the key it asks for.
 #[derive(Clone)]
 pub struct Application {
-    app: App,
+    app: AppKind,
     base: Url,
     /// Marked sensitive, so that no `Debug` output shows it.
     key: HeaderValue,
@@ -89,7 +90,7 @@ impl Application {
     /// Only one of URL and key file is set, the URL is no plain HTTP(S) address, or the key file
     /// cannot be read or holds no key. The message never contains the key or the URL.
     pub fn load(
-        app: App,
+        app: AppKind,
         url: Option<&str>,
         key_file: Option<&Path>,
     ) -> Result<Option<Self>, String> {
@@ -154,7 +155,7 @@ impl Application {
             .collect())
     }
 
-    fn rescan(&self, client: &Client, id: i64, stop: &AtomicBool) -> Result<(), String> {
+    fn reread(&self, client: &Client, id: i64, stop: &AtomicBool) -> Result<(), String> {
         let url = self.url("api/v3/command")?;
         let command = self.app.command(id);
         self.send(stop, || client.post(url.clone()).json(&command), |_| Ok(()))
@@ -221,15 +222,7 @@ pub(super) fn after_prepare(
 ) -> String {
     let path = Path::new(relative);
     if !source_removed {
-        let in_place = path
-            .extension()
-            .and_then(|suffix| suffix.to_str())
-            .is_some_and(|suffix| {
-                ["mp4", "m4v", "mov"]
-                    .iter()
-                    .any(|mp4| suffix.eq_ignore_ascii_case(mp4))
-            });
-        return if in_place {
+        return if is_mp4_like(path) {
             "Not reread: the file name did not change".to_owned()
         } else {
             "Not reread: the original stays, the application keeps using it".to_owned()
@@ -264,7 +257,11 @@ pub(super) fn after_prepare(
     }
 }
 
-fn attempt(applications: &[Application], folder: &str, stop: &AtomicBool) -> Result<App, String> {
+fn attempt(
+    applications: &[Application],
+    folder: &str,
+    stop: &AtomicBool,
+) -> Result<AppKind, String> {
     // The key goes to the configured address only: no proxy of the environment, no redirect.
     let client = Client::builder()
         .timeout(TIMEOUT)
@@ -288,7 +285,7 @@ fn attempt(applications: &[Application], folder: &str, stop: &AtomicBool) -> Res
     };
     match matches.as_slice() {
         [(application, id)] => {
-            application.rescan(&client, *id, stop)?;
+            application.reread(&client, *id, stop)?;
             Ok(application.app)
         }
         [] => Err(format!(

@@ -170,7 +170,7 @@ fn ffmpeg_failures_map_to_their_exit_codes() {
     );
 }
 
-const DEFERRED: &str = "the video needs a re-encode; importing the file unchanged. Prepare it in the manager with \"Audio und Video kodieren\".";
+const DEFERRED: &str = "the video needs a re-encode; importing the file unchanged. Prepare it in the manager with \"Encode audio and video\".";
 
 #[test]
 fn a_needed_video_encode_defers_the_import() {
